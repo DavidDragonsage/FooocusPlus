@@ -23,7 +23,7 @@ def upload_mask(mask):
         output.seek(0)
         files = {'mask': ('mask.jpg', output)}
         data = {'overwrite': 'true', 'type': 'example_type'}
-        response = httpx.post('http://{}/upload/mask'.format(server_address), files=files, data=data)
+        response = httpx.post('http://{}/upload/mask'.format(server_address), files=files, data=data, timeout=30.0)
     return response.json()
 
 
@@ -31,7 +31,7 @@ def queue_prompt(prompt):
     p = {'prompt': prompt, 'client_id': client_id}
     data = json.dumps(p).encode('utf-8')
     try:
-        with httpx.Client() as client:
+        with httpx.Client(timeout=30.0) as client:
             response = client.post('http://{}/prompt'.format(server_address), data=data)
             return json.loads(response.read())
     except httpx.RequestError as e:
@@ -45,19 +45,22 @@ def get_image(filename, subfolder, folder_type):
         'subfolder': subfolder,
         'type': folder_type
     })
-    with httpx.Client() as client:
+    with httpx.Client(timeout=30.0) as client:
         response = client.get(f'http://{server_address}/view', params=params)
         return response.read()
 
 
 def get_history(prompt_id):
-    with httpx.Client() as client:
+    with httpx.Client(timeout=30.0) as client:
         response = client.get('http://{}/history/{}'.format(server_address, prompt_id))
         return json.loads(response.read())
 
 
 def get_images(ws, prompt, callback=None):
-    prompt_id = queue_prompt(prompt)['prompt_id']
+    queued = queue_prompt(prompt)
+    if not queued or 'prompt_id' not in queued:
+        raise ValueError(f'[ComfyClient] Failed to queue prompt with ComfyUI server: {queued}')
+    prompt_id = queued['prompt_id']
     print('[ComfyClient] Request and get ComfyTask_id:{}'.format(prompt_id))
     output_images = {}
     current_node = ''
@@ -110,6 +113,10 @@ def get_images(ws, prompt, callback=None):
 
 
 def images_upload(images):
+    # sends input images from FooocusPlus
+    # (such as Comfy Upscale or IC-Light)
+    # to the ComfyUI backend server before
+    # a workflow runs
     result = {}
     if images is None:
         return result
@@ -120,7 +127,7 @@ def images_upload(images):
             output.seek(0)
             files = {'image': (f'image_{client_id}_{random.randint(1000, 9999)}.png', output)}
             data = {'overwrite': 'true', 'type': 'input'}
-            response = httpx.post('http://{}/upload/image'.format(server_address), files=files, data=data)
+            response = httpx.post('http://{}/upload/image'.format(server_address), files=files, data=data, timeout=20.0)
         result.update({k: response.json()['name']})
     print(f'[ComfyClient] The ComfyTask: upload_input_images has finished: {len(result)}')
     return result
@@ -441,9 +448,9 @@ def inject_ultimate_sd_upscale(workflow: dict, params, images_map: dict = None, 
     scheduler = str(p.get('scheduler', 'simple'))
 
     upscale_model_name = str(p.get('upscale_model_name', '4x-UltraSharp.pth'))
-    ultrasharp_path = Path(common.MODELS_INFO.get_file_path_by_name('upscale_models', upscale_model_name))
+    ultrasharp_path = loader.get_write_directory(common.path_upscale_models) / upscale_model_name
     ultrasharp_url = 'https://huggingface.co/lokcx/4x-Ultrasharp/resolve/main/4x-UltraSharp.pth' if upscale_model_name == '4x-UltraSharp.pth' else None
-    if not common.MODELS_INFO.exists_model(catalog='upscale_models', model_path=upscale_model_name) or not loader.is_file_complete(ultrasharp_path, ultrasharp_url):
+    if not loader.is_file_complete(ultrasharp_path, ultrasharp_url):
         loader.download_ultrasharp_model()
         common.MODELS_INFO.refresh_from_path()
 
@@ -710,8 +717,10 @@ def process_flow(flow_name, params, images, callback=None):
 
 
 def interrupt():
+    # Cancels an in-progress ComfyUI generation
+    # when the user clicks Stop or Skip in webui
     try:
-        with httpx.Client() as client:
+        with httpx.Client(timeout=10.0) as client:
             response = client.post('http://{}/interrupt'.format(server_address))
             return response
     except httpx.RequestError as e:
@@ -720,10 +729,14 @@ def interrupt():
 
 
 def free(all=False):
+    # Releases ComfyUI's GPU/RAM memory cache:
+    # Garbage collection called by comfyd when
+    # finishing tasks, releasing VRAM, or
+    # switching back to Fooocus SDXL mode
     p = {'unload_models': all == True, 'free_memory': True}
     data = json.dumps(p).encode('utf-8')
     try:
-        with httpx.Client() as client:
+        with httpx.Client(timeout=30.0) as client:
             response = client.post('http://{}/free'.format(server_address), data=data)
             return response
     except httpx.RequestError as e:

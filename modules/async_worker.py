@@ -1851,8 +1851,9 @@ def worker():
             missing_automask_files = []
 
             # Check for GroundingDINO Swin Transformer
-            dino_path = Path(common.MODELS_INFO.get_file_path_by_name('inpaint', 'groundingdino_swint_ogc.pth'))
-            if not common.MODELS_INFO.exists_model(catalog='inpaint', model_path='groundingdino_swint_ogc.pth') or not loader.is_file_complete(dino_path, 'https://huggingface.co/ShilongLiu/GroundingDINO/resolve/main/groundingdino_swint_ogc.pth'):
+            dino_file = util.get_file_from_folder_list('groundingdino_swint_ogc.pth', common.paths_inpaint)
+            dino_path = Path(dino_file) if dino_file else (loader.get_write_directory(common.paths_inpaint) / 'groundingdino_swint_ogc.pth')
+            if not loader.is_file_complete(dino_path, 'https://huggingface.co/ShilongLiu/GroundingDINO/resolve/main/groundingdino_swint_ogc.pth'):
                 missing_automask_files.append('dino')
 
             # Check for the BERT text encoder
@@ -1879,16 +1880,11 @@ def worker():
 
             # Check if the UltraSharp
             # upscaler is missing or incomplete
-            ultrasharp_needs_download = not common.MODELS_INFO.exists_model(catalog='upscale_models', model_path='4x-UltraSharp.pth')
-            if not ultrasharp_needs_download:
-                ultrasharp_path = common.MODELS_INFO.get_file_path_by_name('upscale_models', '4x-UltraSharp.pth')
-                if ultrasharp_path and not loader.is_file_complete(
-                    Path(ultrasharp_path),
-                    'https://huggingface.co/lokcx/4x-Ultrasharp/resolve/main/4x-UltraSharp.pth'
-                ):
-                    ultrasharp_needs_download = True
-
-            if ultrasharp_needs_download:
+            ultrasharp_path = loader.get_write_directory(common.path_upscale_models) / '4x-UltraSharp.pth'
+            if not loader.is_file_complete(
+                ultrasharp_path,
+                'https://huggingface.co/lokcx/4x-Ultrasharp/resolve/main/4x-UltraSharp.pth'
+            ):
                 # Update the Gradio progress bar
                 down_msg = interpret('Downloading the UltraSharp upscaler...', silent=True)
                 async_task.yields.append(['preview', (1, down_msg, None)])
@@ -1945,16 +1941,12 @@ def worker():
 
             if faceid_active:
                 # Check if the companion LoRA is missing or incomplete
-                faceid_needs_download = not common.MODELS_INFO.exists_model(catalog='loras', model_path='ip-adapter-faceid-plusv2_sdxl_lora.safetensors')
-                if not faceid_needs_download:
-                    faceid_path = common.MODELS_INFO.get_file_path_by_name('loras', 'ip-adapter-faceid-plusv2_sdxl_lora.safetensors')
-                    if faceid_path and not loader.is_file_complete(
-                        Path(faceid_path),
-                        'https://huggingface.co/h94/IP-Adapter-FaceID/resolve/main/ip-adapter-faceid-plusv2_sdxl_lora.safetensors'
-                    ):
-                        faceid_needs_download = True
-
-                if faceid_needs_download:
+                faceid_file = util.get_file_from_folder_list('ip-adapter-faceid-plusv2_sdxl_lora.safetensors', common.paths_loras)
+                faceid_path = Path(faceid_file) if faceid_file else (loader.get_write_directory(common.paths_loras) / 'ip-adapter-faceid-plusv2_sdxl_lora.safetensors')
+                if not loader.is_file_complete(
+                    faceid_path,
+                    'https://huggingface.co/h94/IP-Adapter-FaceID/resolve/main/ip-adapter-faceid-plusv2_sdxl_lora.safetensors'
+                ):
                     # Update the Gradio progress bar
                     down_msg = interpret('Downloading FaceID LoRA...', silent=True)
                     async_task.yields.append(['preview', (1, down_msg, None)])
@@ -1979,27 +1971,19 @@ def worker():
                 missing_pulid_files = []
 
                 # Check 1: The heavy EVA-CLIP visual encoder (3.6 GB)
-                eva_needs_download = not common.MODELS_INFO.exists_model(catalog='clip', model_path='EVA02_CLIP_L_336_psz14_s6B.pt')
-                if not eva_needs_download:
-                    eva_path = common.MODELS_INFO.get_file_path_by_name('clip', 'EVA02_CLIP_L_336_psz14_s6B.pt')
-                    if eva_path and not loader.is_file_complete(
-                        Path(eva_path),
-                        'https://huggingface.co/QuanSun/EVA-CLIP/resolve/main/EVA02_CLIP_L_336_psz14_s6B.pt'
-                    ):
-                        eva_needs_download = True
-                if eva_needs_download:
+                eva_path = loader.get_write_directory(common.path_clip) / 'EVA02_CLIP_L_336_psz14_s6B.pt'
+                if not loader.is_file_complete(
+                    eva_path,
+                    'https://huggingface.co/QuanSun/EVA-CLIP/resolve/main/EVA02_CLIP_L_336_psz14_s6B.pt'
+                ):
                     missing_pulid_files.append('eva_clip')
 
                 # Check 2: The Flux PuLID weight file (1.14 GB)
-                pulid_needs_download = not common.MODELS_INFO.exists_model(catalog='pulid', model_path='pulid_flux_v0.9.1.safetensors')
-                if not pulid_needs_download:
-                    pulid_path = common.MODELS_INFO.get_file_path_by_name('pulid', 'pulid_flux_v0.9.1.safetensors')
-                    if pulid_path and not loader.is_file_complete(
-                        Path(pulid_path),
-                        'https://huggingface.co/guozinan/PuLID/resolve/main/pulid_flux_v0.9.1.safetensors'
-                    ):
-                        pulid_needs_download = True
-                if pulid_needs_download:
+                pulid_path = loader.get_write_directory(getattr(common, 'paths_pulid', Path.cwd() / 'models' / 'pulid')) / 'pulid_flux_v0.9.1.safetensors'
+                if not loader.is_file_complete(
+                    pulid_path,
+                    'https://huggingface.co/guozinan/PuLID/resolve/main/pulid_flux_v0.9.1.safetensors'
+                ):
                     missing_pulid_files.append('flux_weight')
 
                 if missing_pulid_files:
