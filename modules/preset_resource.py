@@ -724,8 +724,8 @@ def set_preset_selection(arg_preset_selection, state_params):
         elif 'zi-base' in preset_lower or 'zib' in preset_lower:
             cfg_max = 6.0
 
-        # Standard DiT / MM-DiT (SD3.5, Flux, HyDiT)
-        elif 'sd3' in preset_lower or 'flux' in preset_lower or 'hydit' in preset_lower:
+        # Standard DiT / MM-DiT (SD3.5, Flux, HyDiT, Krea2 Base)
+        elif 'sd3' in preset_lower or 'flux' in preset_lower or 'hydit' in preset_lower or 'krea' in preset_lower:
             cfg_max = 10.0
 
         # Kolors (SDXL-based but refined)

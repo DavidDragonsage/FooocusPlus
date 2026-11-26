@@ -83,6 +83,8 @@
 * Prevented Fooocus V2 style prompt duplication
 * Moved comfy_task.py from enhanced to backend_base
 * Release Date: November 21st, 2026<br/>
+* Hotfix3: Enabled negative prompts for Krea 2 Base
+  * Debugged negative prompt suppression
 * Hotfix2: Restored Comfy Upscale
   * Improved Comfy file handling
 * Hotfix1: Removed error from Pinokio'a Mac startup

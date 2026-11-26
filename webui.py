@@ -2577,17 +2577,23 @@ with common.GRADIO_ROOT:
     # Performance Selection Event Handlers and Helpers
 
     def on_performance_change(selection):
-        # write data to common for async_worker to read
+        # write data to common
+        # for async_worker to read
         common.performance_selection = selection
 
-        # check for speed restrictions (Lightning/Hyper-SD etc.)
+        # check for speed restrictions
+        # (Lightning/Hyper-SD etc.)
         is_restricted = flags.Performance.has_restricted_features(selection)
+        disvisible = common.default_engine.get('disvisible', []) if isinstance(common.default_engine, dict) else []
+        hide_negative = is_restricted or ('negative_prompt' in disvisible)
 
-        # the first 9 items (sliders/dropdowns) get an interactivity toggle
+        # the first 9 items (sliders/dropdowns)
+        # get an interactivity toggle
         ui_updates = [gr.update(interactive=not is_restricted)] * 9
 
-        # the 10th item (negative_prompt) gets a visibility toggle
-        ui_updates.append(gr.update(visible=not is_restricted))
+        # the 10th item (negative_prompt)
+        # gets a visibility toggle
+        ui_updates.append(gr.update(visible=not hide_negative))
         return ui_updates
 
     performance_selection.change(
@@ -6131,10 +6137,14 @@ with common.GRADIO_ROOT:
 
     def sync_comfy_controls():
         is_comfy = bool(common.default_engine) or getattr(config, 'default_comfy_sdxl_checkbox', False)
+        disvisible = common.default_engine.get('disvisible', []) if isinstance(common.default_engine, dict) else []
+        is_restricted = flags.Performance.has_restricted_features(common.performance_selection)
+        hide_negative = ('negative_prompt' in disvisible) or (not is_comfy and is_restricted)
         return (
-            gr.update(visible=not is_comfy),  # sharpness
-            gr.update(visible=not is_comfy),  # seamless_tiling_checkbox
-            gr.update(visible=not is_comfy)   # seamless_tiling_help_link
+            gr.update(visible=not is_comfy),      # sharpness
+            gr.update(visible=not is_comfy),      # seamless_tiling_checkbox
+            gr.update(visible=not is_comfy),      # seamless_tiling_help_link
+            gr.update(visible=not hide_negative)  # negative_prompt
         )
 
     def sync_input_panels_with_active_engine(
@@ -6166,7 +6176,8 @@ with common.GRADIO_ROOT:
             inputs=None,
             outputs=[sharpness,
                 seamless_tiling_checkbox,
-                seamless_tiling_help_link],
+                seamless_tiling_help_link,
+                negative_prompt],
             show_progress=False, queue=False
         ).then(
             fn=lambda x: x,
@@ -6271,7 +6282,8 @@ with common.GRADIO_ROOT:
         inputs=None,
         outputs=[sharpness,
             seamless_tiling_checkbox,
-            seamless_tiling_help_link],
+            seamless_tiling_help_link,
+            negative_prompt],
         show_progress=False, queue=False
     ).then(
         fn=style_sorter.sort_styles,
@@ -6317,7 +6329,8 @@ with common.GRADIO_ROOT:
         inputs=None,
         outputs=[sharpness,
             seamless_tiling_checkbox,
-            seamless_tiling_help_link],
+            seamless_tiling_help_link,
+            negative_prompt],
         show_progress=False, queue=False
     ).then(
         fn=lambda x: x,
