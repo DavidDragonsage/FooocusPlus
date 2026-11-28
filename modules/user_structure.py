@@ -538,6 +538,7 @@ def create_model_structure(paths_checkpoints, paths_loras):
         'FluxDev',
         'FluxKrea',
         'FluxSchnell',
+        'Krea2',
         'LowVRAM',
         'Pony',
         'SD1.5',
@@ -569,6 +570,7 @@ def create_model_structure(paths_checkpoints, paths_loras):
     lora_subdirs = [
         'Alternative',
         'Flux',
+        'Krea2',
         'Pony',
         'SD1.5',
         'SD3x',

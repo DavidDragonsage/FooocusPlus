@@ -30,7 +30,7 @@ visited_keys = []
 wildcards_max_bfs_depth = 64
 
 
-def get_dir_or_set_default(key, default_value, as_array=False, make_directory=False):
+def get_dir_or_set_default(key, default_value, as_array=False, make_directory=True):
     global config_dict, visited_keys, always_save_keys
 
     if key not in visited_keys:
@@ -46,16 +46,17 @@ def get_dir_or_set_default(key, default_value, as_array=False, make_directory=Fa
     else:
         v = config_dict.get(key, None)
 
-    if isinstance(v, str):
+    if isinstance(v, str) and v.strip():
         if make_directory:
             US.make_dir(v)
-        if os.path.exists(v) and os.path.isdir(v):
+        if Path(v).is_dir():
             return v if not as_array else [v]
-    elif isinstance(v, list):
+    elif isinstance(v, list) and len(v) > 0:
         if make_directory:
             for d in v:
-                US.make_dir(d)
-        if all([os.path.exists(d) and os.path.isdir(d) for d in v]):
+                if isinstance(d, str) and d.strip():
+                    US.make_dir(d)
+        if all([isinstance(d, str) and d.strip() and Path(d).is_dir() for d in v]):
             return v
 
     if v is not None:
@@ -88,6 +89,7 @@ def get_path_output() -> str:
     path_output = get_dir_or_set_default('path_outputs', path_output, make_directory=True)
     if args.output_path:
         config_dict['path_outputs'] = path_output = str(Path(args.output_path).resolve())
+        US.make_dir(path_output)
     interpret('Generated images will be stored in:', path_output)
     return path_output
 
@@ -124,16 +126,17 @@ except Exception as e:
 if args.models_root:
     get_dir_or_set_default('path_models_root', Path(args.models_root).resolve())
     path_models_root = Path(args.models_root).resolve()
+    US.make_dir(path_models_root)
 else:
     path_models_root = get_dir_or_set_default('path_models_root', Path(user_dir/'models').resolve())
 path_models_root = Path(path_models_root).resolve()
 interpret('Generative models are stored in:', path_models_root)
 interpret('Models may also be stored in other locations, as defined in', 'config.txt')
 
-paths_checkpoints = get_dir_or_set_default('path_checkpoints', [Path(path_models_root/'checkpoints').resolve(), Path(user_dir/'models/checkpoints').resolve()], True, False)
+paths_checkpoints = get_dir_or_set_default('path_checkpoints', [Path(path_models_root/'checkpoints').resolve(), Path(user_dir/'models/checkpoints').resolve()], True, True)
 common.paths_checkpoints = paths_checkpoints
 
-paths_loras = get_dir_or_set_default('path_loras', [Path(path_models_root/'loras').resolve(), Path(user_dir/'models/loras').resolve()], True, False)
+paths_loras = get_dir_or_set_default('path_loras', [Path(path_models_root/'loras').resolve(), Path(user_dir/'models/loras').resolve()], True, True)
 common.paths_loras = paths_loras
 
 path_embeddings = get_dir_or_set_default('path_embeddings', Path(path_models_root/'embeddings').resolve())
@@ -148,11 +151,11 @@ common.path_vae = path_vae
 path_upscale_models = get_dir_or_set_default('path_upscale_models', Path(path_models_root/'upscale_models').resolve())
 common.path_upscale_models = path_upscale_models
 
-paths_inpaint = get_dir_or_set_default('path_inpaint', [Path(path_models_root/'inpaint').resolve(), Path(user_dir/'models/inpaint').resolve()], True, False)
+paths_inpaint = get_dir_or_set_default('path_inpaint', [Path(path_models_root/'inpaint').resolve(), Path(user_dir/'models/inpaint').resolve()], True, True)
 common.paths_inpaint = paths_inpaint
 common.path_sam = paths_inpaint[0]
 
-paths_controlnet = get_dir_or_set_default('path_controlnet', [Path(path_models_root/'controlnet').resolve(), Path(user_dir/'models/controlnet').resolve()], True, False)
+paths_controlnet = get_dir_or_set_default('path_controlnet', [Path(path_models_root/'controlnet').resolve(), Path(user_dir/'models/controlnet').resolve()], True, True)
 common.paths_controlnet = paths_controlnet
 
 path_clip = get_dir_or_set_default('path_clip', Path(path_models_root/'clip').resolve())
@@ -164,7 +167,7 @@ common.path_clip_vision = path_clip_vision
 path_fooocus_expansion = get_dir_or_set_default('path_fooocus_expansion', Path(path_models_root/'prompt_expansion/fooocus_expansion').resolve())
 common.path_fooocus_expansion = path_fooocus_expansion
 
-paths_llms = get_dir_or_set_default('path_llms', [Path(path_models_root/'llms').resolve()], True, False)
+paths_llms = get_dir_or_set_default('path_llms', [Path(path_models_root/'llms').resolve(), Path(user_dir/'models/llms').resolve()], True, True)
 common.paths_llms = paths_llms
 
 path_safety_checker = get_dir_or_set_default('path_safety_checker', Path(path_models_root/'safety_checker').resolve())
@@ -179,7 +182,7 @@ common.path_rembg = path_rembg
 path_layer_model = get_dir_or_set_default('path_layer_model', Path(path_models_root/'layer_model').resolve())
 common.path_layer_model = path_layer_model
 
-paths_diffusers = get_dir_or_set_default('path_diffusers', [Path(path_models_root/'diffusers').resolve()], True, False)
+paths_diffusers = get_dir_or_set_default('path_diffusers', [Path(path_models_root/'diffusers').resolve(), Path(user_dir/'models/diffusers').resolve()], True, True)
 common.paths_diffusers = paths_diffusers
 
 path_outputs = get_path_output()

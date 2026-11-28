@@ -83,6 +83,9 @@
 * Prevented Fooocus V2 style prompt duplication
 * Moved comfy_task.py from enhanced to backend_base
 * Release Date: November 21st, 2026<br/>
+* Hotfix4: Restored the "Make New Preset" function
+  * Auto-Create new model paths added to config.txt
+  * Create Krea2 base model & LoRA subdirectories
 * Hotfix3: Enabled negative prompts for Krea 2 Base
   * Debugged negative prompt suppression
 * Hotfix2: Restored Comfy Upscale
