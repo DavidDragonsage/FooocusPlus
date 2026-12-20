@@ -530,3 +530,47 @@ function htmlDecode(input) {
     onUiLoaded(refreshHiddenStyles);
     onAfterUiUpdate(refreshHiddenStyles);
 })();
+
+
+// Control visibility of the PAG tab inside #comfy_input_panel
+// based on the active backend/model compatibility state in #pag_tab_sync.
+function updatePagTabVisibility(explicitState) {
+    const app = gradioApp();
+    let isAvailable = null;
+
+    if (explicitState === true || explicitState === 'true') {
+        isAvailable = true;
+    } else if (explicitState === false || explicitState === 'false') {
+        isAvailable = false;
+    } else {
+        const syncElem = app.querySelector('#pag_tab_sync textarea');
+        if (syncElem && syncElem.value) {
+            isAvailable = (syncElem.value.trim().toLowerCase() === 'true');
+        }
+    }
+
+    if (isAvailable === null) return;
+
+    const tabsContainer = app.querySelector('#comfy_input_panel');
+    if (!tabsContainer) return;
+
+    const tabButtons = tabsContainer.querySelectorAll('.tab-nav > button');
+    if (tabButtons.length < 2) return;
+
+    const upscaleTabButton = tabButtons[0];
+    const pagTabButton = tabButtons[1];
+
+    if (!isAvailable) {
+        // If the user is viewing the PAG tab when switching to an incompatible
+        // model (e.g. Flux/Z-Image/SD3.5), switch back to Comfy Upscale first.
+        if (pagTabButton.classList.contains('selected') && upscaleTabButton) {
+            upscaleTabButton.click();
+        }
+        pagTabButton.style.display = 'none';
+    } else {
+        pagTabButton.style.display = '';
+    }
+}
+
+onUiLoaded(() => updatePagTabVisibility());
+onAfterUiUpdate(() => updatePagTabVisibility());

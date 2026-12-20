@@ -21,7 +21,7 @@ import modules.preset_resource as PR
 import modules.sdxl_styles
 import modules.user_structure as US
 
-from enhanced.translator import interpret, interpret_warn
+from enhanced.translator import interpret, interpret_info, interpret_warn
 from modules.flags import MetadataScheme, Performance, Steps, task_class_mapping, get_taskclass_by_fullname
 from modules.flags import default_class_params, scheduler_list, sampler_list, SAMPLERS, CIVITAI_NO_KARRAS, default_vae
 from modules.preset_support import normalize_AR, parse_meta_from_preset, verify_sampler, verify_scheduler
@@ -227,6 +227,34 @@ def get_vae_sharpness(source_dict: dict, results: list, default=0.0) -> None:
     return
 
 
+def get_luminance(source_dict: dict, results: list, default=0.0) -> None:
+    """
+    Modular helper to parse Luminance
+    from  metadata or presets,
+    update common.luminance,
+    and update the UI slider.
+    """
+    try:
+        val = source_dict.get('Luminance',
+              source_dict.get('luminance',
+              source_dict.get('default_luminance', None)))
+        if val is None or val == '' or val == 'None':
+            if common.metadata_loading:
+                val = getattr(common, 'luminance', default)
+            else:
+                val = default
+        val = float(val)
+        val = max(-1.0, min(1.0, val))
+        common.luminance = val
+        results.append(gr.update(value=val))
+    except Exception:
+        fallback = getattr(common, 'luminance', 0.0) if common.metadata_loading else 0.0
+        common.luminance = fallback
+        results.append(gr.update(value=fallback))
+
+    return
+
+
 def process_dictionary(loaded_parameter_dict, is_generating, inpaint_mode, results):
 
     # Ensure all variant substyle keys
@@ -313,6 +341,7 @@ def process_dictionary(loaded_parameter_dict, is_generating, inpaint_mode, resul
 
     get_vae('vae', 'VAE', loaded_parameter_dict, results)
     get_vae_sharpness(loaded_parameter_dict, results)
+    get_luminance(loaded_parameter_dict, results)
     get_seed('seed', 'Seed', loaded_parameter_dict, results)
     get_inpaint_engine_version('inpaint_engine_version', 'Inpaint Engine Version', loaded_parameter_dict, results, inpaint_mode)
     get_inpaint_method('inpaint_method', 'Inpaint Mode', loaded_parameter_dict, results)
@@ -1232,6 +1261,15 @@ class SIMPLEMetadataParser(MetadataParser):
             except (ValueError, TypeError):
                 pass
 
+        # Map Luminance
+        luminance_val = safe_get(metadata, ['Luminance', 'luminance'])
+        if luminance_val is not None:
+            try:
+                metadata['luminance'] = float(luminance_val)
+                common.luminance = float(luminance_val)
+            except (ValueError, TypeError):
+                pass
+
         # fetch the lists required to turn
         # stems back into full paths
         model_filenames = loader.get_base_model_list(engine, task_method_val, for_import=True)
@@ -1288,6 +1326,7 @@ class SIMPLEMetadataParser(MetadataParser):
         res['VAE'] = self.vae_name
         res['Sampling Sharpness'] = config.default_sample_sharpness
         res['VAE Sharpness'] = common.vae_sharpness
+        res['Luminance'] = common.luminance
         res['LoRAs'] = self.loras
         res['styles_definition'] = self.styles_definition
 
@@ -1423,9 +1462,38 @@ def extract_and_sync_vae_sharpness(source_dict: dict, default: float = 0.0) -> f
     return val
 
 
+def extract_and_sync_luminance(source_dict: dict, default: float = 0.0) -> float:
+    """
+    Extracts Luminance from a metadata dictionary,
+    clamps it to [-1.0, 1.0],
+    updates common.luminance,
+    and returns the sanitized float.
+    Preserves the active preset's
+    common.luminance if absent.
+    """
+    current_val = float(getattr(common, 'luminance', 0.0))
+    raw_val = source_dict.get('Luminance', source_dict.get('luminance', None))
+
+    if raw_val is None or raw_val == '' or raw_val == 'None':
+        val = current_val
+    else:
+        try:
+            val = float(raw_val)
+        except (ValueError, TypeError):
+            val = current_val
+
+    if val < -1.0:
+        val = -1.0
+    elif val > 1.0:
+        val = 1.0
+
+    common.luminance = val
+    return val
+
+
 def transform_log_metadata(raw_prompt_txt):
     """
-    Extracts and transforms only the 7 key visual parameters from a JSON metadata block
+    Extracts and transforms only the 9 key visual parameters from a JSON metadata block
     pasted inside the prompt textbox, leaving the active model/engine intact.
     """
     try:
@@ -1437,7 +1505,7 @@ def transform_log_metadata(raw_prompt_txt):
     if not isinstance(loaded_dict, dict):
         loaded_dict = {}
 
-    loaded_dict = PR.modernize_legacy_metadata(loaded_dict)
+    loaded_dict = PR.modernize_legacy_metadata(loaded_dict, inject_luminance=False)
 
     # 1. Positive Prompt (Prompt)
     prompt_val = loaded_dict.get('prompt', loaded_dict.get('Prompt', ''))
@@ -1519,6 +1587,9 @@ def transform_log_metadata(raw_prompt_txt):
     # 8. VAE Softness / Sharpness (Artistic filter)
     vae_sharp_val = extract_and_sync_vae_sharpness(loaded_dict)
 
+    # 9. Luminance
+    luminance_val = extract_and_sync_luminance(loaded_dict)
+
     return [
         gr.update(value=prompt_val),
         gr.update(value=negative_prompt_val),
@@ -1529,6 +1600,7 @@ def transform_log_metadata(raw_prompt_txt):
         res_ui_update,
         gr.update(value=quantity_val),
         gr.update(value=vae_sharp_val),
+        gr.update(value=luminance_val),
         gr.update(visible=True),  # generate_button
         gr.update(visible=False), # load_parameter_button
         gr.update(visible=False), # transform_log_button
@@ -1556,7 +1628,7 @@ def transform_toolbox_image(state_params):
     if not isinstance(loaded_dict, dict):
         loaded_dict = {}
 
-    loaded_dict = PR.modernize_legacy_metadata(loaded_dict)
+    loaded_dict = PR.modernize_legacy_metadata(loaded_dict, inject_luminance=False)
 
     # 1. Positive Prompt (Prompt)
     prompt_val = loaded_dict.get('prompt', loaded_dict.get('Prompt', ''))
@@ -1639,6 +1711,9 @@ def transform_toolbox_image(state_params):
     # 8. VAE Softness / Sharpness (Artistic filter)
     vae_sharp_val = extract_and_sync_vae_sharpness(loaded_dict)
 
+    # 9. Luminance
+    luminance_val = extract_and_sync_luminance(loaded_dict)
+
     return [
         gr.update(value=prompt_val),
         gr.update(value=negative_prompt_val),
@@ -1649,6 +1724,7 @@ def transform_toolbox_image(state_params):
         res_ui_update,
         gr.update(value=quantity_val),
         gr.update(value=vae_sharp_val),
+        gr.update(value=luminance_val)
     ] + radio_updates
 
 
@@ -1764,6 +1840,9 @@ def transform_params_by_meta(file_path):
     # 8. VAE Softness / Sharpness (Artistic filter)
     vae_sharp_val = extract_and_sync_vae_sharpness(loaded_dict)
 
+    # 9. Luminance
+    luminance_val = extract_and_sync_luminance(loaded_dict)
+
     return [
         gr.update(value=prompt_val),
         gr.update(value=negative_prompt_val),
@@ -1774,7 +1853,151 @@ def transform_params_by_meta(file_path):
         res_ui_update, # hidden aspect_ratios_selection textbox update
         gr.update(value=quantity_val),
         gr.update(value=vae_sharp_val),
+        gr.update(value=luminance_val)
         ] + radio_updates  # individual template radio buttons updates
+
+
+def extract_canvas_metadata(pil_img):
+    """
+    Extracts the 8 non-resolution Transform parameters
+    (Prompt, Negative Prompt, Styles, Substyle, Seed,
+    Image Quantity, VAE Sharpness, and Luminance)
+    from a PIL Image for Comfy Upscale/PAG, etc.
+    Returns 9 gr.update() objects matching:
+    [prompt, negative_prompt, style_selections,
+    v2_substyle, seed_random, image_seed,
+    image_quantity, vae_sharpness, luminance]
+    """
+    no_updates = [gr.update() for _ in range(9)]
+    if pil_img is None:
+        return no_updates
+
+    parameters, metadata_scheme = read_meta_from_image(pil_img)
+    if parameters is None:
+        return no_updates
+
+    if isinstance(parameters, str) and not parameters.strip().startswith('{'):
+        if metadata_scheme == MetadataScheme.A1111:
+            loaded_dict = get_metadata_parser(MetadataScheme.A1111).to_json(parameters)
+        else:
+            loaded_dict = parse_log_text_to_dict(parameters)
+    elif isinstance(parameters, dict):
+        scheme = metadata_scheme if isinstance(metadata_scheme, MetadataScheme) else MetadataScheme('simple')
+        loaded_dict = get_metadata_parser(scheme).to_json(parameters.copy())
+    else:
+        return no_updates
+
+    if not isinstance(loaded_dict, dict) or len(loaded_dict) == 0:
+        return no_updates
+
+    print()
+    interpret_info('Loading input image metadata...')
+
+    loaded_dict = PR.modernize_legacy_metadata(loaded_dict, inject_luminance=False)
+
+    # 1. Positive Prompt
+    if 'prompt' in loaded_dict or 'Prompt' in loaded_dict:
+        prompt_val = loaded_dict.get('prompt', loaded_dict.get('Prompt', ''))
+        config.default_prompt = prompt_val
+        interpret('[UI] Extracted positive prompt from image metadata:', prompt_val)
+        prompt_update = gr.update(value=prompt_val)
+    else:
+        prompt_update = gr.update()
+
+    # 2. Negative Prompt (respecting active engine disvisible)
+    disvisible_fields = []
+    if common.default_engine and isinstance(common.default_engine, dict):
+        disvisible_fields = common.default_engine.get('disvisible', [])
+
+    if 'negative_prompt' in disvisible_fields:
+        config.default_prompt_negative = ''
+        neg_update = gr.update(value='')
+    elif 'negative_prompt' in loaded_dict or 'Negative Prompt' in loaded_dict:
+        negative_prompt_val = loaded_dict.get('negative_prompt', loaded_dict.get('Negative Prompt', ''))
+        config.default_prompt_negative = negative_prompt_val
+        neg_update = gr.update(value=negative_prompt_val)
+    else:
+        neg_update = gr.update()
+
+    # 3. Styles
+    styles_val = None
+    if 'styles' in loaded_dict or 'Styles' in loaded_dict:
+        raw_styles = loaded_dict.get('styles', loaded_dict.get('Styles', '[]'))
+        if isinstance(raw_styles, str):
+            try:
+                styles_val = eval(raw_styles)
+            except Exception:
+                styles_val = None
+        elif isinstance(raw_styles, list):
+            styles_val = raw_styles
+
+    if isinstance(styles_val, list):
+        styles_update = gr.update(value=styles_val)
+    else:
+        styles_update = gr.update()
+
+    # 4. Fooocus V2 Substyle
+    if 'v2_substyle' in loaded_dict or 'Substyle' in loaded_dict:
+        substyle_val = loaded_dict.get('v2_substyle', loaded_dict.get('Substyle', 'Default'))
+        config.v2_substyle = substyle_val
+        if isinstance(styles_val, list):
+            substyle_update = gr.update(value=substyle_val, visible=('Fooocus V2' in styles_val))
+        else:
+            substyle_update = gr.update(value=substyle_val)
+    elif isinstance(styles_val, list):
+        substyle_update = gr.update(visible=('Fooocus V2' in styles_val))
+    else:
+        substyle_update = gr.update()
+
+    # 5. Seed (uncheck Random Seed & populate Specific Seed)
+    if 'seed' in loaded_dict or 'Seed' in loaded_dict:
+        raw_seed = loaded_dict.get('seed', loaded_dict.get('Seed', -1))
+        try:
+            seed_val = int(raw_seed)
+        except (ValueError, TypeError):
+            seed_val = -1
+
+        if seed_val == -1:
+            seed_random_update = gr.update(value=True)
+            seed_text_update = gr.update(visible=False)
+        else:
+            common.saved_seed = str(seed_val)
+            common.image_seed = str(seed_val)
+            seed_random_update = gr.update(value=False)
+            seed_text_update = gr.update(value=str(seed_val), visible=True)
+    else:
+        seed_random_update = gr.update()
+        seed_text_update = gr.update()
+
+    # 6. Image Quantity
+    config.default_image_quantity = 1
+    quantity_update = gr.update(value=1)
+
+    # 7. VAE Sharpness
+    if 'VAE Sharpness' in loaded_dict or 'vae_sharpness' in loaded_dict:
+        vae_sharp_val = extract_and_sync_vae_sharpness(loaded_dict)
+        vae_sharp_update = gr.update(value=vae_sharp_val)
+    else:
+        vae_sharp_update = gr.update()
+
+    # 8. Luminance
+    if 'Luminance' in loaded_dict or 'luminance' in loaded_dict:
+        luminance_val = extract_and_sync_luminance(loaded_dict)
+        luminance_update = gr.update(value=luminance_val)
+    else:
+        luminance_update = gr.update()
+
+    return [
+        prompt_update,
+        neg_update,
+        styles_update,
+        substyle_update,
+        seed_random_update,
+        seed_text_update,
+        quantity_update,
+        vae_sharp_update,
+        luminance_update
+    ]
 
 
 def extract_preset_name_from_image(image_file):

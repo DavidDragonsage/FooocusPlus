@@ -40,12 +40,13 @@ def get_default_preset_name() -> str:
     return '4GB_Default' if is_low_vram_active() else 'Default'
 
 
-def modernize_legacy_metadata(metadata):
+def modernize_legacy_metadata(metadata, inject_luminance=True):
     """
     Universal Technical Bridge for Legacy Logs.
     Fuses technical Engine/Workflow data from
     ANY preset file into the metadata dictionary
     to prevent the UI from wiping the backend state.
+    For Transform, inject_luminance=False.
     """
     # 1. Preset Name Normalization
     preset_name = metadata.get('current_preset',
@@ -111,6 +112,17 @@ def modernize_legacy_metadata(metadata):
                         # Finalizer can see it
                         if cs is not None:
                             metadata['clip_skip'] = cs
+
+                        # Fallback to the preset's
+                        # default_luminance if
+                        # metadata has no Luminance field
+                        if inject_luminance:
+                            has_luminance = any(
+                                k in metadata and metadata[k] not in [None, '', 'None']
+                                for k in ['Luminance', 'luminance', 'default_luminance']
+                            )
+                            if not has_luminance:
+                                metadata['luminance'] = content.get('default_luminance', 0.0)
 
             except Exception as e:
                 interpret(f'[Preset] ⚠️ Modernizer error: {e}')
@@ -427,18 +439,27 @@ def select_data_from_preset(preset_content):
     if preset_model and preset_model != 'None':
         loader.base_model_name = preset_model
 
-    # catches presets that do not set 'default_vae'
+    # catch presets that do not set 'default_vae'
     preset_vae = items.get('default_vae')
     if preset_vae is None or preset_vae == 'None' or preset_vae == '':
         preset_vae = 'Default (model)'
     common.current_vae = preset_vae
 
-    # catches presets that do not set 'default_vae_sharpness'
+    # catch presets that do not set 'default_vae_sharpness'
     preset_vae_sharpness = items.get('default_vae_sharpness', 0.0)
     try:
         common.vae_sharpness = float(preset_vae_sharpness)
     except (ValueError, TypeError):
         common.vae_sharpness = 0.0
+
+    # catch presets that do not set 'default_luminance'
+    preset_luminance = items.get('Luminance', items.get('luminance', items.get('default_luminance', 0.0)))
+    if preset_luminance is None or preset_luminance == '' or preset_luminance == 'None':
+        preset_luminance = 0.0
+    try:
+        common.luminance = max(-1.0, min(1.0, float(preset_luminance)))
+    except (ValueError, TypeError):
+        common.luminance = 0.0
 
     # Force global refiner name synchronization during preset loads
     preset_refiner = items.get('default_refiner', items.get('refiner_model', items.get('Refiner Model')))
@@ -564,6 +585,8 @@ def evaluate_sd15_auto_upscale(preset_name: str, preset_content: dict):
     multiple SD1.5 presets.
     """
     if not getattr(config, 'default_sd1_5_upscale', True):
+        return gr.update()
+    if common.comfy_upscale_image_buffer is not None:
         return gr.update()
 
     # Detect if the target preset belongs
@@ -767,6 +790,7 @@ def set_preset_selection(arg_preset_selection, state_params):
         gr.update(value=cfg_value, minimum=cfg_min,
             maximum=cfg_max, step=cfg_step),
         gr.update(value=common.vae_sharpness),
+        gr.update(value=common.luminance),
         upscale_checkbox_update)
 
 

@@ -28,6 +28,8 @@ comfy_active = False
 
 # comfy_input_panel tracking
 comfy_input_tab_name = 'comfy_upscale'
+
+# Comfy Upscaling
 comfy_auto_upscale = False
 comfy_fast_upscale = False
 was_sd15_preset = False
@@ -36,6 +38,17 @@ comfy_upscale_image_buffer = None
 comfy_upscale_factor = 2.0
 comfy_upscale_denoise = 0.25
 comfy_upscale_model_name = '4x-UltraSharp.pth'
+
+# PAG
+# Set by webui & meta_parser
+# Read by comfyclient,
+# meta_parser, async_worker,
+# preset_resource and preset_support
+pag_image_buffer = None
+auto_pag = False
+pag_SD1_strength = 2.0
+pag_SDXL_strength = 3.0
+pag_denoise = 0.60
 
 # use for Comfy port tracking
 # now that it is dynamic
@@ -110,10 +123,8 @@ features_checkbox = False
 # meta_parser, async_worker,
 # preset_resource and preset_support
 current_vae = 'Default (model)'
-
-# Set by webui
-# Read by async_worker
 vae_sharpness = 0.0
+luminance = 0.0
 
 # The image buffer collection:
 # stored and cleared by webui
@@ -240,6 +251,11 @@ batch_count = 1
 # saved by async_worker,
 # read by utl.save_image_grid
 last_grid_path = ''
+
+# Speed of last image generation
+# saved by async_worker
+# read by ui_util
+last_speed = ''
 
 # FreeU controls initialized by config,
 # updated by webui and read by async_worker

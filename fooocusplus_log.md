@@ -1,3 +1,26 @@
+# 1.1.9 Introduce Luminance & PAG
+
+* Introduced the Luminance slider to the VAE group
+  * default Luminance is now supported in presets
+  * the Krea2 0.2 offset is defined in the presets
+  * Luminance is logged for accurate regeneration
+* Introduced PAG (Perturbed-Attention Guidance)
+  * located in the Comfy Input Image group
+  * enhances Kolors, SD1.5, and SDXL only
+  * PAG Strength defaults to 3.0 for SDXL
+    and 2.0 otherwise
+  * enhances the PAG canvas image, by default
+  * if Auto-PAG is on, processes generated images
+  * can be used with Comfy Upscale
+* Added generative Speed to log & image metadata
+  * the console lists "Generation time in seconds"
+  * Check Performance also lists this value
+* Removed edm_playground_v2.5 from Comfy Samplers
+* Release Date: December 20th, 2026<br/>
+* Hotfix0
+<br/><br/>
+
+
 # 1.1.8 Introduce Comfy Input Image Mode
 
 * Introduced the Comfy Input Image panel
@@ -11,7 +34,7 @@
   * Fast Upscale uses UltraSharp + Lanczos sampling
   * The Upscaling Multiplier ranges from 1 to 4
   * Upscale Variation adjusts from 0.1 to 0.7
-* Added default_sd1_5_upscale=True to config
+* Added default_sd1_5_upscale=True to config.txt
   * if enabled, SD1.5 presets Auto-Upscale by default
 * Image & Log Metadata saves "Upscaled to" data
   * the Image Type field saves the Comfy Upscale mode

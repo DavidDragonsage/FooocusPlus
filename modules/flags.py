@@ -156,7 +156,6 @@ COMFY_KSAMPLER_NAMES = [
     'dpmpp_3m_sde_gpu',
     'dpmpp_sde',
     'dpmpp_sde_gpu',
-    'edm_playground_v2.5',
     'euler',
     'euler_ancestral',
     'euler_ancestral_cfg_pp',
@@ -286,6 +285,9 @@ def get_taskclass_by_fullname(fullname):
 
 comfy_classes = ['Comfy', 'Kolors+', 'SD3x', 'HyDiT+', 'Flux', 'SD1']
 
+pag_eligible_classes = ['Comfy', 'Kolors+', 'SD1']
+pag_excluded_keywords = ['fast', 'turbo']
+
 default_class_params = {
     'Fooocus': {
         'disvisible': [],
@@ -347,12 +349,12 @@ default_class_params = {
             },
         },
     'SD1': {
-        'disvisible': ["backend_selection", "performance_selection", "sharpness"],
-        'disinteractive': ["enhance_checkbox", "refiner_model"],
+        'disvisible': ['backend_selection', 'performance_selection', 'sharpness'],
+        'disinteractive': ['enhance_checkbox', 'refiner_model'],
         'available_aspect_ratios_selection': 'SD1.5',
-        'available_sampler_name': sampler_list,
-        'available_scheduler_name': scheduler_list,
-        "backend_params": {"task_method": "sd15_TG"}
+        'available_sampler_name': comfy_sampler_list,
+        'available_scheduler_name': comfy_scheduler_list,
+        'backend_params': {'task_method': 'sd15_TG'}
         },
     }
 

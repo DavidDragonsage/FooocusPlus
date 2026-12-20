@@ -140,6 +140,14 @@ def parse_meta_from_preset(preset_content):
             common.vae_sharpness = val
             preset_prepared[meta_key] = val
 
+        elif settings_key == 'default_luminance':
+            val = items.get(settings_key, 0.0)
+            try:
+                common.luminance = float(val)
+            except (ValueError, TypeError):
+                common.luminance = 0.0
+            preset_prepared[meta_key] = common.luminance
+
         elif settings_key == "default_prompt":
             if items[settings_key]:
                 config.default_prompt = items[settings_key]
@@ -270,13 +278,21 @@ def init_config_preset():
         config.default_overwrite_switch = preset_prepared.get('overwrite_switch')
         config.default_performance = preset_prepared.get('performance')
         config.default_styles = ast.literal_eval(preset_prepared.get('styles'))
+
         common.current_vae = preset_prepared.get('vae')
         if common.current_vae == None:
             common.current_vae = 'Default (model)'
+
         try:
             common.vae_sharpness = float(preset_prepared.get('vae_sharpness', 0.0))
         except (ValueError, TypeError):
             common.vae_sharpness = 0.0
+
+        try:
+            common.luminance = float(preset_prepared.get('luminance', 0.0))
+        except (ValueError, TypeError):
+            common.luminance = 0.0
+
         config.default_image_quantity = preset_prepared.get('image_quantity')
         config.default_aspect_ratio = normalize_AR(preset_prepared.get('resolution'))
         if not config.default_aspect_ratio:

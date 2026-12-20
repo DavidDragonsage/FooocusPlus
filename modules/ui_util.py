@@ -354,12 +354,13 @@ def format_last_generation_time():
 
     # Pre-translate modular labels silently
     lbl_metrics = interpret('Last Generation Metrics', silent=True)
-    lbl_preset = interpret('Preset: ', silent=True)
-    lbl_duration = interpret('Generation Time:', silent=True)
-    lbl_throughput = interpret('Throughput:', silent=True)
+    lbl_preset = interpret('Preset:', '&nbsp;', silent=True)
+    lbl_speed = interpret('Speed:', silent=True)
+    lbl_batch_size = interpret('Image Quantity:', silent=True)
+    lbl_duration = interpret('Batch Time:', silent=True)
+    lbl_throughput = interpret('Batch Throughput:', silent=True)
     lbl_sec_img = interpret('seconds/image', silent=True)
     lbl_img_min = interpret('images/minute', silent=True)
-    lbl_batch_size = interpret('Image Quantity:', silent=True)
 
     # Uses pure HTML to bypass the Markdown parser constraints
     # The styled div container enforces a good line-height
@@ -368,15 +369,18 @@ def format_last_generation_time():
         f'<h3 style="margin: 0 0 10px 0; font-size: 1.1em; font-weight: bold;">{lbl_metrics}</h3>\n'
         f'<div style="line-height: 1.6; margin-top: 6px;">\n'  # Container enforcing clean line-height
         f'<strong>{lbl_preset}</strong> {last_preset}<br />\n'
-        f'<strong>{lbl_duration}</strong> {time_str}<br />\n'
+        f'<strong>{lbl_speed}</strong> {common.last_speed}<br />\n'
         f'<strong>{lbl_batch_size}</strong> {last_batch_size}<br />\n'
-        f'<strong>{lbl_throughput}</strong> {img_per_min:.2f} {lbl_img_min}<br />\n'
-        f'<div style="margin-left: 50px;">({sec_per_img:.2f} {lbl_sec_img})</div>\n'  # Horizontal centering
+        f'<strong>{lbl_duration}</strong> {time_str}<br />\n'
+        f'<strong>{lbl_throughput}</strong> {sec_per_img:.2f} {lbl_sec_img}<br />\n'
+        f'<div style="margin-left: 50px;">({img_per_min:.2f} {lbl_img_min})</div>\n'  # Horizontal centering
         f'</div>\n'
         f'<div style="height: 20px;"></div>'
     )
     return stats_markdown
 
+#        f'<strong>{lbl_throughput}</strong> {img_per_min:.2f} {lbl_img_min}<br />\n'
+#        f'<div style="margin-left: 50px;">({sec_per_img:.2f} {lbl_sec_img})</div>\n'  # Horizontal centering
 
 def check_performance_handler():
     """

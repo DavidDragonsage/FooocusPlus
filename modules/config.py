@@ -1059,6 +1059,7 @@ possible_preset_keys = {
     "vae_downloads": "vae_downloads",
     "default_vae": "vae",
     'default_vae_sharpness': "vae_sharpness",
+    'default_luminance': 'luminance',
 
     # "default_inpaint_method": "inpaint_method"
     # disabled so inpaint mode doesn't refresh after every preset change
@@ -1091,6 +1092,8 @@ allow_missing_preset_key = [
     "default_save_metadata_to_images",
     "clip_downloads",
     "default_vae",
+    "default_vae_sharpness",
+    "default_luminance",
     "vae_downloads",
     "default_inpaint_engine_version",
     "default_image_quantity",

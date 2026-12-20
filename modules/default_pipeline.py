@@ -1,4 +1,5 @@
 from os import getpid
+import numpy as np
 import torch
 from pathlib import Path
 
@@ -499,7 +500,19 @@ def get_candidate_vae(steps, switch, denoise=1.0, refiner_swap_method='joint'):
 
 @torch.no_grad()
 @torch.inference_mode()
-def process_diffusion(positive_cond, negative_cond, steps, switch, width, height, image_seed, callback, sampler_name, scheduler_name, latent=None, denoise=1.0, tiled=False, cfg_scale=7.0, refiner_swap_method='joint', disable_preview=False, vae_sharpness=0.0):
+
+def process_diffusion(
+    positive_cond, negative_cond,
+    steps, switch,
+    width, height,
+    image_seed, callback,
+    sampler_name, scheduler_name,
+    latent=None, denoise=1.0,
+    tiled=False, cfg_scale=7.0,
+    refiner_swap_method='joint',
+    disable_preview=False,
+    vae_sharpness=0.0, luminance=0.0):
+
     target_unet, target_vae, target_refiner_unet, target_refiner_vae, target_clip \
         = final_unet, final_vae, final_refiner_unet, final_refiner_vae, final_clip
 
@@ -677,6 +690,14 @@ def process_diffusion(positive_cond, negative_cond, steps, switch, width, height
 
     images = core.pytorch_to_numpy(decoded_latent)
     modules.patch.patch_settings[getpid()].eps_record = None
+
+    # Apply Luminance gamma adjustment
+    # to all decoded images:
+    if luminance != 0.0:
+        luminance = max(-1.0, min(1.0, float(luminance)))
+        inv_gamma = 3.0 ** (-luminance)
+        lut = np.clip(np.round(((np.arange(256) / 255.0) ** inv_gamma) * 255.0), 0, 255).astype(np.uint8)
+        images = [lut[img] if isinstance(img, np.ndarray) and img.dtype == np.uint8 else img for img in images]
 
     # Apply VAE sharpness to all decoded images:
     if vae_sharpness != 0.0:

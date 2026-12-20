@@ -1,11 +1,12 @@
-import gradio as gr
-import os
-import sys
-import platform
 import copy
+import gradio as gr
 import json
+import numpy as np
+import os
+import platform
 import random
 import re
+import sys
 import time
 
 from functools import partial
@@ -883,6 +884,16 @@ with common.GRADIO_ROOT:
                             )
 
                         with gr.Row():
+                            luminance = gr.Slider(
+                                label="Luminance",
+                                minimum=-1.00,
+                                maximum=1.00,
+                                step=0.01,
+                                value=common.luminance,
+                                info="Negative = Darker Midtones, Positive = Lighter Midtones. Uses a different algorithm from the Image Editor Brightness control."
+                            )
+
+                        with gr.Row():
                             gr.HTML('<a href="https://github.com/DavidDragonsage/FooocusPlus/wiki/VAE-Control,-with-SD3.5-Examples" target="_blank">\U0001F4DA VAE Control</a>&emsp;')
 
             # Native Fooocus Input Image Panel
@@ -1496,8 +1507,60 @@ with common.GRADIO_ROOT:
                             with gr.Column():
                                 gr.HTML('* The FreeU project page: <a href="https://github.com/ChenyangSi/FreeU" target="_blank">Free Lunch in Diffusion U-Net</a>')
 
+            def is_sd1_pag_active():
+                if common.default_engine and isinstance(common.default_engine, dict):
+                    task_method = str(common.default_engine.get('backend_params', {}).get('task_method', '')).lower()
+                    if task_method.startswith('sd15') or task_method.startswith('kolors'):
+                        return True
+                return False
+
+            def get_active_pag_strength():
+                if is_sd1_pag_active():
+                    return common.pag_SD1_strength
+                return common.pag_SDXL_strength
+
+            def is_pag_available():
+                if not common.comfy_active:
+                    return False
+
+                if common.default_engine and isinstance(common.default_engine, dict):
+                    raw_engine = common.default_engine.get('backend_engine', 'Fooocus')
+                    engine_name = flags.get_taskclass_by_fullname(raw_engine) or raw_engine
+                    task_method = str(common.default_engine.get('backend_params', {}).get('task_method', '')).lower()
+                else:
+                    if not getattr(config, 'default_comfy_sdxl_checkbox', False):
+                        return False
+                    engine_name = 'Comfy'
+                    task_method = ''
+
+                if engine_name not in flags.pag_eligible_classes:
+                    return False
+
+                preset_lower = str(getattr(PR, 'current_preset', '')).lower()
+                for kw in flags.pag_excluded_keywords:
+                    if kw in preset_lower or kw in task_method:
+                        return False
+
+                if engine_name == 'Comfy' and flags.Performance.has_restricted_features(common.performance_selection):
+                    return False
+
+                overwrite_steps = getattr(config, 'default_overwrite_step', -1)
+                if isinstance(overwrite_steps, (int, float)) and 0 < overwrite_steps <= 8:
+                    return False
+
+                return True
+
+
             # Comfy Input Image Panel
-            with gr.Row( visible=config.default_input_image_checkbox and bool(common.default_engine)) as comfy_input_panel:
+            pag_tab_sync = gr.Textbox(
+                value='true' if is_pag_available() else 'false',
+                elem_id='pag_tab_sync',
+                visible=False
+            )
+            with gr.Row(
+                visible = config.default_input_image_checkbox and bool(common.default_engine),
+                elem_id='comfy_input_panel'
+            ) as comfy_input_panel:
                 with gr.Tabs(selected='comfy_upscale_tab') as comfy_input_tabs:
                     with gr.Tab(label='Comfy Upscale', id='comfy_upscale_tab') as comfy_upscale_tab:
                         with gr.Row():
@@ -1510,9 +1573,9 @@ with common.GRADIO_ROOT:
                                 with gr.Row():
                                     comfy_upscale_image = grh.Image(
                                         label='Image',
-                                        source='upload',
+                                        source= 'upload',
                                         type='filepath',
-                                        show_label=False
+                                        show_label= False
                                     )
                                 with gr.Row():
                                     gr.HTML('<a href="https://github.com/DavidDragonsage/FooocusPlus/wiki/Comfy-Upscale" target="_blank">\U0001F4DA Comfy Upscale</a>'
@@ -1523,8 +1586,9 @@ with common.GRADIO_ROOT:
                                     comfy_auto_upscale = gr.Checkbox(
                                         label='Auto-Upscale',
                                         value= common.comfy_auto_upscale,
+                                        interactive=(common.comfy_upscale_image_buffer is None),
                                         elem_classes= 'min_check',
-                                        container=False,
+                                        container= False,
                                         info= 'If enabled, all Comfy generated images will be automatically upscaled.'
                                     )
                                     comfy_fast_upscale = gr.Checkbox(
@@ -1545,6 +1609,54 @@ with common.GRADIO_ROOT:
                                         minimum=0.10, maximum=0.70, step=0.01,
                                         value= common.comfy_upscale_denoise,
                                         info= 'Recommended: 0.15 to 0.40. Use lower denoising values (0.15–0.25) on large upscales to prevent phantom subject creation.'
+                                    )
+
+                    with gr.Tab(label='PAG', id='comfy_pag_tab') as comfy_pag_tab:
+                        with gr.Row():
+                            pag_help = interpret('Perturbed-Attention Guidance (PAG) can improve the structural quality and clarity of Kolors, SDXL and SD1.5 images. The effect is much stronger in Auto-PAG mode.', silent = True)
+                            gr.Markdown(
+                                value=pag_help,
+                                elem_classes='dropdown_info'
+                            )
+                        with gr.Row():
+                            with gr.Column():
+                                with gr.Row():
+                                    pag_image = grh.Image(
+                                        label = 'Image',
+                                        source = 'upload',
+                                        type ='filepath',
+                                        show_label = False
+                                    )
+                                with gr.Row():
+                                    gr.HTML('<a href="https://github.com/DavidDragonsage/FooocusPlus/wiki/PAG-(Perturbed%E2%80%90Attention-Guidance)" target="_blank">\U0001F4DA Perturbed-Attention Guidance</a>'
+                                    )
+
+                            with gr.Column():
+                                with gr.Row():
+                                    auto_pag = gr.Checkbox(
+                                        label = 'Auto-PAG',
+                                        value =  common.auto_pag,
+                                        interactive=(common.pag_image_buffer is None),
+                                        elem_classes =  'min_check',
+                                        container = False,
+                                        info = 'If enabled, all PAG enabled Comfy presets will automatically use PAG during generation. Auto-PAG is disabled if there is an image on the PAG canvas.'
+                                    )
+
+                                with gr.Row():
+                                    pag_strength = gr.Slider(
+                                        label = 'PAG Strength',
+                                        minimum=1.0, maximum=4.0, step=0.05,
+                                        value= get_active_pag_strength(),
+                                        info= 'Controls how strongly PAG sharpens structure, anatomy, and detail clarity. Recommended: 2.5–3.5 for SDXL (3.0 default), 1.5–2.5 for SD1.5 & Kolors (2.0 default).'
+                                    )
+
+                                with gr.Row():
+                                    pag_denoise = gr.Slider(
+                                        label='Adjust the Strength of PAG Variation',
+                                        minimum=0.20, maximum=0.85, step=0.01,
+                                        value=common.pag_denoise,
+                                        visible=not common.auto_pag,
+                                        info= 'Recommended: 0.55–0.65'
                                     )
 
             with gr.Accordion(label='Wildcards', visible=True, open=False) as prompt_wildcards:
@@ -1910,7 +2022,7 @@ with common.GRADIO_ROOT:
                             'or 0.667 for SD1.5 anime models; '
                             'or 0.8 for XL-refiners; '
                             'or any value for switching two SDXL models.',
-                        value=config.default_refiner_switch,
+                        value= config.default_refiner_switch,
                         visible=config.default_refiner != 'None')
 
                 # Sync common state with config defaults on startup
@@ -2394,12 +2506,14 @@ with common.GRADIO_ROOT:
                     FooocusPlus {fooocusplus_ver}, Hotfix {hotfix}')
 
                 with gr.Row(elem_classes='elem_centre'):
+                    gr.HTML('<font size="3"><a href="https://github.com/DavidDragonsage/FooocusPlus/wiki/Performance-Check" target="_blank">\U0001F4DA Check Performance</a>')
+
                     gr.HTML('<font size="3"><a href="https://github.com/DavidDragonsage/FooocusPlus/wiki/System-Information" target="_blank">\U0001F4DA System Information</a>')
 
+                with gr.Row(elem_classes='elem_centre'):
                     gr.HTML('<font size="3"><a href="https://github.com/DavidDragonsage/FooocusPlus/wiki/Updates-&-Versions" target="_blank">\U0001F4DA Updates & Versions</a>')
 
-                with gr.Row(elem_classes='elem_centre'):
-                    gr.HTML('<font size="3">&emsp;<a href="https://github.com/DavidDragonsage/FooocusPlus/blob/main/fooocusplus_log.md" target="_blank">\U0001F4DA Version Info</a>')
+                    gr.HTML('<font size="3"><a href="https://github.com/DavidDragonsage/FooocusPlus/blob/main/fooocusplus_log.md" target="_blank">\U0001F4DA Version Info</a>')
 
 # END OF UI COMPONENT DEFINITIONS
 
@@ -2566,7 +2680,7 @@ with common.GRADIO_ROOT:
         base_model, refiner_model,
         refiner_slider, sampler_selector,
         scheduler_selector, vae_name,
-        vae_sharpness,
+        vae_sharpness, luminance,
         seed_random, image_seed,
         inpaint_engine, inpaint_engine_state,
         inpaint_mode] + enhance_inpaint_mode_ctrls +\
@@ -2596,6 +2710,13 @@ with common.GRADIO_ROOT:
         ui_updates.append(gr.update(visible=not hide_negative))
         return ui_updates
 
+    def sync_pag_tab_state():
+        if is_pag_available():
+            pag_state = 'true'
+        else:
+            pag_state = 'false'
+        return gr.update(value=pag_state), gr.update(value=get_active_pag_strength())
+
     performance_selection.change(
         fn=on_performance_change,
         inputs=performance_selection,
@@ -2608,6 +2729,12 @@ with common.GRADIO_ROOT:
         ],
         queue=False,
         show_progress=False
+    ).then(
+        fn=sync_pag_tab_state,
+        inputs=None,
+        outputs=[pag_tab_sync, pag_strength],
+        queue=False,
+        show_progress=False
     )
 
     def overwrite_step_change(arg_steps):
@@ -2618,7 +2745,14 @@ with common.GRADIO_ROOT:
         fn=overwrite_step_change,
         inputs=overwrite_step,
         outputs=overwrite_step,
-        queue=False, show_progress=False)
+        queue=False, show_progress=False
+    ).then(
+        fn=sync_pag_tab_state,
+        inputs=None,
+        outputs=[pag_tab_sync, pag_strength],
+        queue=False,
+        show_progress=False
+    )
 
 
     # Resolution Handlers & Helpers
@@ -2803,6 +2937,7 @@ with common.GRADIO_ROOT:
             aspect_ratios_selection,
             image_quantity,
             vae_sharpness,
+            luminance,
             generate_button,
             load_parameter_button,
             transform_log_button,
@@ -2885,7 +3020,8 @@ with common.GRADIO_ROOT:
             image_seed,
             aspect_ratios_selection,
             image_quantity,
-            vae_sharpness
+            vae_sharpness,
+            luminance
         ] + aspect_ratios_selections,
         queue=False, show_progress=False
     )
@@ -2996,7 +3132,8 @@ with common.GRADIO_ROOT:
             image_seed,
             aspect_ratios_selection,
             image_quantity,
-            vae_sharpness
+            vae_sharpness,
+            luminance
         ] + aspect_ratios_selections,
         queue=False, show_progress=False
     ).then(
@@ -4127,59 +4264,47 @@ with common.GRADIO_ROOT:
         )
 
 
-    # Comfy Input Image Event Helpers
-    def comfy_input_tabs_select(evt: gr.SelectData):
-        # evt.value returns the label ('Comfy Upscale'), or track by evt.index
+    # Comfy Upscale Event Helpers
+    def select_comfy_upscale_tab():
         common.comfy_input_tab_name = 'comfy_upscale'
         return
+
+    def _load_comfy_canvas_image(file_path, canvas_name):
+        meta_updates = [gr.update() for _ in range(9)]
+        try:
+            with _Image.open(file_path) as pil_img:
+                img_array = np.array(pil_img.convert('RGB'))
+                if canvas_name == 'comfy_pag':
+                    common.pag_image_buffer = img_array
+                else:
+                    common.comfy_upscale_image_buffer = img_array
+
+                meta_updates = meta_parser.extract_canvas_metadata(pil_img)
+        except Exception as e:
+            interpret('[UI] Failed to parse uploaded image:', str(e))
+
+        # Explicit Intent: Dropping an image on
+        # either canvas sets the active tab and
+        # turns off its Auto mode
+        common.comfy_input_tab_name = canvas_name
+        if canvas_name == 'comfy_pag':
+            common.auto_pag = False
+        else:
+            common.comfy_auto_upscale = False
+        return meta_updates
 
 
     def comfy_upscale_image_upload(file_path):
         if file_path is None:
             common.comfy_upscale_image_buffer = None
-            return gr.update(), gr.update(), gr.update()
-
-            extracted_prompt = ''
-            extracted_negative = ''
-
-        try:
-            import numpy as np
-
-            with _Image.open(file_path) as pil_img:
-                # 1. Store the RGB pixel buffer for the worker
-                common.comfy_upscale_image_buffer = np.array(pil_img.convert('RGB'))
-
-                # 2. Extract embedded metadata directly from the file
-                meta_params, _ = meta_parser.read_meta_from_image(pil_img)
-                if isinstance(meta_params, dict):
-                    extracted_prompt = meta_params.get('Prompt', meta_params.get('prompt', ''))
-                    extracted_negative = meta_params.get('Negative Prompt', meta_params.get('negative_prompt', ''))
-
-                    # Directly update standard config for async_worker transfer
-                    if extracted_prompt:
-                        config.default_prompt = extracted_prompt
-                        interpret('[UI] Extracted positive prompt from image metadata:', extracted_prompt)
-                    if extracted_negative:
-                        config.default_prompt_negative = extracted_negative
-
-        except Exception as e:
-            interpret('[UI] Failed to parse uploaded image:', str(e))
-
-        # Explicit Intent: Dropping an image
-        # on the canvas turns off Auto-Upscale
-        common.comfy_auto_upscale = False
-
-        # Populate the UI textboxes directly
-        prompt_update = gr.update(value=extracted_prompt) if extracted_prompt else gr.update()
-        neg_update = gr.update(value=extracted_negative) if extracted_negative else gr.update()
-        auto_upscale_update = gr.update(value=False)
-
-        return prompt_update, neg_update, auto_upscale_update
-
+            return [gr.update() for _ in range(9)] + [gr.update(interactive=True)]
+        meta_updates = _load_comfy_canvas_image(file_path, 'comfy_upscale')
+        auto_upscale_update = gr.update(value=False, interactive=False)
+        return meta_updates + [auto_upscale_update]
 
     def comfy_upscale_image_clear():
         common.comfy_upscale_image_buffer = None
-        return
+        return gr.update(interactive=True)
 
     def comfy_auto_upscale_change(arg_auto_upscale):
         common.comfy_auto_upscale = arg_auto_upscale
@@ -4198,30 +4323,37 @@ with common.GRADIO_ROOT:
         common.comfy_upscale_denoise = float(val)
         return
 
+    # Shared Output List for Upscale, PAG, etc.
+    canvas_meta_outputs = [
+        prompt,
+        negative_prompt,
+        style_selections,
+        v2_substyle,
+        seed_random,
+        image_seed,
+        image_quantity,
+        vae_sharpness,
+        luminance
+    ]
 
-    # Comfy Upscale Input Image Event Handlers
-    comfy_input_tabs.select(
-        fn=comfy_input_tabs_select,
-        inputs=[],
-        outputs=[]
-    )
-
-    comfy_upscale_image.change(
-        fn=comfy_upscale_image_upload,
-        inputs=[comfy_upscale_image],
-        outputs=[prompt, negative_prompt, comfy_auto_upscale]
+    # Comfy Upscale Event Handlers
+    comfy_upscale_tab.select(
+        fn=select_comfy_upscale_tab,
+        inputs=None,
+        outputs=None,
+        queue=False, show_progress=False
     )
     comfy_upscale_image.upload(
         fn=comfy_upscale_image_upload,
         inputs=[comfy_upscale_image],
-        outputs=[prompt, negative_prompt, comfy_auto_upscale]
+        outputs=canvas_meta_outputs + [comfy_auto_upscale],
+        queue=True
     )
     comfy_upscale_image.clear(
         fn=comfy_upscale_image_clear,
         inputs=[],
-        outputs=[]
+        outputs=[comfy_auto_upscale]
     )
-
     comfy_auto_upscale.change(
         fn=comfy_auto_upscale_change,
         inputs=comfy_auto_upscale,
@@ -4233,7 +4365,6 @@ with common.GRADIO_ROOT:
         outputs=[comfy_fast_upscale,
                 comfy_upscale_denoise]
     )
-
     comfy_upscale_factor.change(
         fn=comfy_upscale_factor_change,
         inputs=[comfy_upscale_factor],
@@ -4243,6 +4374,85 @@ with common.GRADIO_ROOT:
         fn=comfy_upscale_denoise_change,
         inputs=[comfy_upscale_denoise],
         outputs=[]
+    )
+
+
+    # PAG Event Helpers
+    def select_comfy_pag_tab():
+        common.comfy_input_tab_name = 'comfy_pag'
+        return
+
+    def pag_image_upload(file_path):
+        if file_path is None:
+            common.pag_image_buffer = None
+            return [gr.update() for _ in range(9)] + [gr.update(interactive=True), gr.update(visible=not common.auto_pag)]
+
+        meta_updates = _load_comfy_canvas_image(file_path, 'comfy_pag')
+        auto_pag_update = gr.update(value=False, interactive=False)
+        denoise_update = gr.update(visible=True)
+        return meta_updates + [auto_pag_update, denoise_update]
+
+
+    def pag_image_clear():
+        common.pag_image_buffer = None
+        return gr.update(interactive=True)
+
+    def auto_pag_change(arg_auto_pag):
+        common.auto_pag = arg_auto_pag
+        return (common.auto_pag,
+                gr.update(visible=not arg_auto_pag))
+
+    def pag_strength_change(val):
+        strength = round(float(val), 2)
+        if is_sd1_pag_active():
+            common.pag_SD1_strength = strength
+        else:
+            common.pag_SDXL_strength = strength
+        return strength
+
+    def pag_denoise_change(val):
+        common.pag_denoise = round(float(val), 2)
+        return common.pag_denoise
+
+    # PAG Event Handlers
+    comfy_pag_tab.select(
+        fn=select_comfy_pag_tab,
+        inputs=None,
+        outputs=None,
+        queue=False, show_progress=False
+    )
+    pag_tab_sync.change(
+        fn=None,
+        inputs=pag_tab_sync,
+        outputs=None,
+        queue=False, show_progress=False,
+        _js='(x) => { if (typeof updatePagTabVisibility === "function") { updatePagTabVisibility(x); } }'
+    )
+    pag_image.upload(
+        fn=pag_image_upload,
+        inputs=[pag_image],
+        outputs=canvas_meta_outputs + [auto_pag, pag_denoise],
+        queue=True
+    )
+    pag_image.clear(
+        fn=pag_image_clear,
+        inputs=[],
+        outputs=[auto_pag]
+    )
+    auto_pag.change(
+        fn=auto_pag_change,
+        inputs=auto_pag,
+        outputs=[auto_pag, pag_denoise]
+    )
+    pag_strength.change(
+        fn=pag_strength_change,
+        inputs=[pag_strength],
+        outputs=[pag_strength]
+    )
+    pag_denoise.change(
+        fn=pag_denoise_change,
+        inputs=[pag_denoise],
+        outputs=[pag_denoise]
     )
 
 
@@ -5669,6 +5879,18 @@ with common.GRADIO_ROOT:
         queue=False
     )
 
+    def set_luminance(val):
+        common.luminance = float(val)
+        return gr.update(value=common.luminance)
+
+    luminance.change(
+        fn=set_luminance,
+        inputs=luminance,
+        outputs=luminance,
+        show_progress=False,
+        queue=False
+    )
+
     def set_clip_skip(arg_clip_skip):
         config.default_clip_skip = arg_clip_skip
         return gr.update(value=config.default_clip_skip)
@@ -6077,6 +6299,12 @@ with common.GRADIO_ROOT:
         ] + bar_buttons,
         queue=False,
         show_progress=False
+    ).then(
+        fn=sync_pag_tab_state,
+        inputs=None,
+        outputs=[pag_tab_sync, pag_strength],
+        queue=False,
+        show_progress=False
     )
 
     def translator_control(enable_translator):
@@ -6140,11 +6368,17 @@ with common.GRADIO_ROOT:
         disvisible = common.default_engine.get('disvisible', []) if isinstance(common.default_engine, dict) else []
         is_restricted = flags.Performance.has_restricted_features(common.performance_selection)
         hide_negative = ('negative_prompt' in disvisible) or (not is_comfy and is_restricted)
+        if is_pag_available():
+            pag_state = 'true'
+        else:
+            pag_state = 'false'
         return (
-            gr.update(visible=not is_comfy),      # sharpness
-            gr.update(visible=not is_comfy),      # seamless_tiling_checkbox
-            gr.update(visible=not is_comfy),      # seamless_tiling_help_link
-            gr.update(visible=not hide_negative)  # negative_prompt
+            gr.update(visible=not is_comfy),                 # sharpness
+            gr.update(visible=not is_comfy),                 # seamless_tiling_checkbox
+            gr.update(visible=not is_comfy),                 # seamless_tiling_help_link
+            gr.update(visible=not hide_negative),            # negative_prompt
+            gr.update(value=pag_state),                      # pag_tab_sync
+            gr.update(value=get_active_pag_strength())       # pag_strength
         )
 
     def sync_input_panels_with_active_engine(
@@ -6177,7 +6411,9 @@ with common.GRADIO_ROOT:
             outputs=[sharpness,
                 seamless_tiling_checkbox,
                 seamless_tiling_help_link,
-                negative_prompt],
+                negative_prompt,
+                pag_tab_sync,
+                pag_strength],
             show_progress=False, queue=False
         ).then(
             fn=lambda x: x,
@@ -6204,13 +6440,18 @@ with common.GRADIO_ROOT:
         is_comfy = bool(common.default_engine) or config.default_comfy_sdxl_checkbox
         show_fooocus = is_input_image_checked and not is_comfy
         show_comfy = is_input_image_checked and is_comfy
+        if is_pag_available():
+            pag_state = 'true'
+        else:
+            pag_state = 'false'
         return (
             gr.update(value=arg_sdxl),
             gr.update(visible=show_fooocus),
             gr.update(visible=show_comfy),
             gr.update(visible=not is_comfy),  # sharpness
             gr.update(visible=not is_comfy),  # seamless_tiling_checkbox
-            gr.update(visible=not is_comfy)   # seamless_tiling_help_link
+            gr.update(visible=not is_comfy),  # seamless_tiling_help_link
+            gr.update(value=pag_state)       # pag_tab_sync
         )
 
     comfy_sdxl.change(
@@ -6222,7 +6463,8 @@ with common.GRADIO_ROOT:
             comfy_input_panel,
             sharpness,
             seamless_tiling_checkbox,
-            seamless_tiling_help_link
+            seamless_tiling_help_link,
+            pag_tab_sync
         ],
         queue=False,
         show_progress=False
@@ -6283,7 +6525,9 @@ with common.GRADIO_ROOT:
         outputs=[sharpness,
             seamless_tiling_checkbox,
             seamless_tiling_help_link,
-            negative_prompt],
+            negative_prompt,
+            pag_tab_sync,
+            pag_strength],
         show_progress=False, queue=False
     ).then(
         fn=style_sorter.sort_styles,
@@ -6312,6 +6556,7 @@ with common.GRADIO_ROOT:
             lora_warning,
             guidance_scale,
             vae_sharpness,
+            luminance,
             comfy_auto_upscale],
         show_progress=False, queue=False
     ).then(
@@ -6330,8 +6575,10 @@ with common.GRADIO_ROOT:
         outputs=[sharpness,
             seamless_tiling_checkbox,
             seamless_tiling_help_link,
-            negative_prompt],
-        show_progress=False, queue=False
+            negative_prompt,
+            pag_tab_sync,
+            pag_strength],
+            show_progress=False, queue=False
     ).then(
         fn=lambda x: x,
         inputs=state_topbar,
@@ -6576,6 +6823,12 @@ with common.GRADIO_ROOT:
         outputs=[],
         queue=False, show_progress=False,
         _js='(x)=>{refresh_finished_images_catalog_label(x);}'
+    ).then(
+        fn=sync_pag_tab_state,
+        inputs=None,
+        outputs=[pag_tab_sync, pag_strength],
+        queue=False,
+        show_progress=False
     ).then(
         fn=lambda: None, _js='refresh_grid_delayed'
     )

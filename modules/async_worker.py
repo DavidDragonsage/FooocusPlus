@@ -42,16 +42,10 @@ def build_image_type(async_task, base_type, update_global=True):
             denoise = getattr(async_task, 'comfy_upscale_denoise', 0.25)
             final_type = f'Comfy Ultimate SD Upscale ({factor}x, Denoise: {denoise})'
 
-    elif getattr(async_task, 'is_comfy_auto_upscale', False):
-        factor = getattr(async_task, 'comfy_upscale_factor', 2.0)
-        if getattr(async_task, 'comfy_fast_upscale', False):
-            tag = f'with Fast Auto-Upscale ({factor}x)'
-        else:
-            denoise = getattr(async_task, 'comfy_upscale_denoise', 0.25)
-            tag = f'with Auto-Upscale ({factor}x, Denoise: {denoise})'
-
-        if tag not in final_type:
-            final_type = f'{final_type} {tag}'
+    elif base_type == 'Comfy PAG':
+        strength = getattr(async_task, 'pag_strength', 3.0)
+        denoise = getattr(async_task, 'pag_denoise', 0.60)
+        final_type = f'Comfy PAG (Strength: {strength}, Denoise: {denoise})'
 
     # Refine IC-Light
     elif base_type == 'IC-Light':
@@ -119,7 +113,33 @@ def build_image_type(async_task, base_type, update_global=True):
         inpaint_method = getattr(async_task, 'inpaint_mode', 'Inpaint Default: Blend')
         final_type = f'{inpaint_method} (Engine: {engine})'
 
-    # Append FreeU details if enabled and not already present (Non-Duplication Guard)
+    # Append Auto-Upscale details if enabled and
+    # not already present (Non-Duplication Guard)
+    if base_type != 'Comfy Upscale' and getattr(async_task, 'is_comfy_auto_upscale', False):
+        factor = getattr(async_task, 'comfy_upscale_factor', 2.0)
+        if getattr(async_task, 'comfy_fast_upscale', False):
+            tag = f'with Fast Auto-Upscale ({factor}x)'
+        else:
+            denoise = getattr(async_task, 'comfy_upscale_denoise', 0.25)
+            tag = f'with Auto-Upscale ({factor}x, Denoise: {denoise})'
+
+        if tag not in final_type:
+            final_type = f'{final_type} {tag}'
+
+    # Append Auto-PAG details if enabled and
+    # not already present (Non-Duplication Guard)
+    if getattr(async_task, 'is_auto_pag', False):
+        strength = getattr(async_task, 'pag_strength', 3.0)
+        if getattr(async_task, 'is_comfy_upscale', False):
+            pag_denoise = getattr(async_task, 'pag_denoise', 0.60)
+        else:
+            pag_denoise = 1.0
+        pag_tag = f'with Auto-PAG (Strength: {strength}, Denoise: {pag_denoise})'
+        if pag_tag not in final_type:
+            final_type = f'{final_type} {pag_tag}'
+
+    # Append FreeU details if enabled and
+    # not already present (Non-Duplication Guard)
     if getattr(async_task, 'freeu_enabled', False):
         if 'with FreeU' not in final_type:
             preset = getattr(async_task, 'freeu_preset_name', flags.DEFAULT_FREEU_KEY)
@@ -127,7 +147,8 @@ def build_image_type(async_task, base_type, update_global=True):
             mod_suffix = ", Modified" if is_modified else ""
             final_type = f"{final_type} with FreeU ({preset}{mod_suffix})"
 
-    # Append Seamless Tiling if enabled and not already present (Non-Duplication Guard)
+    # Append Seamless Tiling if enabled and
+    # not already present (Non-Duplication Guard)
     if getattr(async_task, 'seamless_tiling', False):
         if 'Seamless Tiling' not in final_type:
             final_type = f"{final_type} / Seamless Tiling"
@@ -152,6 +173,7 @@ class AsyncTask:
         self.args = args.copy()
         self.yields = []
         self.results = []
+        self.image_times = []
         self.last_stop = False
         self.processing = False
 
@@ -197,9 +219,10 @@ class AsyncTask:
         self.loras = get_enabled_loras(config.lora_data)
 
         self.input_image_checkbox = config.default_input_image_checkbox
+        is_comfy_mode = bool(common.default_engine) or getattr(config, 'default_comfy_sdxl_checkbox', False)
         if self.input_image_checkbox:
             # if in Comfy mode:
-            if common.default_engine:
+            if is_comfy_mode:
                 self.current_tab = getattr(common, 'comfy_input_tab_name', 'comfy_upscale')
             else:
                 self.current_tab = common.current_tab_name
@@ -256,6 +279,7 @@ class AsyncTask:
         self.scheduler_name = config.default_scheduler
         self.vae_name = common.current_vae
         self.vae_sharpness = getattr(common, 'vae_sharpness', 0.0)
+        self.luminance = getattr(common, 'luminance', 0)
 
         self.overwrite_step = config.default_overwrite_step
         self.overwrite_switch = config.default_overwrite_switch
@@ -485,6 +509,99 @@ class AsyncTask:
             interpret('[Worker] Generated Image size:', f'{self.orig_w}×{self.orig_h}')
             interpret('[Worker] Auto-Upscale target size:', f'{self.upscale_target_w}×{self.upscale_target_h} ({self.comfy_upscale_factor}x)')
 
+
+        # PAG Image buffer & settings capture
+        self.pag_image = common.pag_image_buffer.copy() if common.pag_image_buffer is not None else None
+        self.auto_pag = getattr(common, 'auto_pag', False)
+        method_lower = str(self.task_method or '').lower()
+        if method_lower.startswith('sd15') or method_lower.startswith('kolors'):
+            self.pag_strength = getattr(common, 'pag_SD1_strength', 2.0)
+        else:
+            self.pag_strength = getattr(common, 'pag_SDXL_strength', 3.0)
+        self.pag_denoise = getattr(common, 'pag_denoise', 0.60)
+
+        # Auto-exclude non-UNet families
+        # (Flux/Z-Image/Krea2, SD3x, HyDiT+,
+        # Fooocus, IC-Light)
+        pag_eligible_classes = flags.pag_eligible_classes
+        preset_lower = str(getattr(args_manager.args, 'preset', self.task_name)).lower()
+        task_name_lower = str(self.task_name or '').lower()
+
+        if self.overwrite_step > 0:
+            effective_steps = self.overwrite_step
+        else:
+            effective_steps = self.steps
+
+        has_excluded_keyword = False
+        for kw in flags.pag_excluded_keywords:
+            if kw in preset_lower or kw in task_name_lower or kw in method_lower:
+                has_excluded_keyword = True
+                break
+
+        is_distilled_mode = (
+            has_excluded_keyword or
+            (self.task_class == 'Comfy' and Performance.has_restricted_features(self.performance_selection.value)) or
+            (effective_steps is not None and 0 < effective_steps <= 8)
+        )
+
+        self.is_pag_compatible = (
+            (self.task_class in pag_eligible_classes) and
+            not self.iclight_enable and
+            not is_distilled_mode
+        )
+
+        self.is_comfy_pag = (
+            common.comfy_active and
+            self.input_image_checkbox and
+            self.current_tab == 'comfy_pag' and
+            self.pag_image is not None and
+            not self.auto_pag and
+            self.is_pag_compatible
+        )
+
+        if self.is_comfy_pag:
+            self.iclight_enable = False
+            if isinstance(self.pag_image, np.ndarray):
+                self.orig_h, self.orig_w = self.pag_image.shape[:2]
+                self.overwrite_width = self.orig_w
+                self.overwrite_height = self.orig_h
+                self.aspect_ratios_selection = f'{self.orig_w}×{self.orig_h}'
+                interpret('[Worker] PAG Input Image size:', f'{self.orig_w}×{self.orig_h}')
+                interpret('[Worker] PAG Strength / Denoise:', f'{self.pag_strength} / {self.pag_denoise}')
+            else:
+                self.orig_w, self.orig_h = 0, 0
+        elif self.pag_image is not None and self.current_tab == 'comfy_pag':
+            interpret(
+                '[Worker] PAG Canvas inactive:',
+                f'comfy_active={common.comfy_active}, input_chk={self.input_image_checkbox}, '
+                f'tab={self.current_tab}, auto_pag={self.auto_pag}, '
+                f'task_class={self.task_class}, pag_compat={self.is_pag_compatible}'
+            )
+
+
+        is_fast_canvas_upscale = getattr(self, 'is_comfy_upscale', False) and getattr(self, 'comfy_fast_upscale', False)
+
+        self.is_auto_pag = (
+            common.comfy_active and
+            self.auto_pag and
+            not self.is_comfy_pag and
+            not is_fast_canvas_upscale and
+            self.is_pag_compatible
+        )
+
+        if self.is_auto_pag:
+            if getattr(self, 'is_comfy_upscale', False):
+                auto_pag_denoise = self.pag_denoise
+            else:
+                auto_pag_denoise = 1.0
+            interpret('[Worker] Auto-PAG Strength / Denoise:', f'{self.pag_strength} / {auto_pag_denoise}')
+
+        if common.comfy_active and self.auto_pag and self.task_class in flags.comfy_classes and not self.is_pag_compatible:
+            if is_distilled_mode:
+                interpret('[Worker] Auto-PAG auto-excluded for Fast/Turbo or <=8-step preset:', args_manager.args.preset)
+            else:
+                interpret('[Worker] Auto-PAG auto-excluded for model family:', self.task_class)
+
         # Update full class name AFTER
         # any potential task_class override
         self.task_class_full = task_class_mapping[self.task_class]
@@ -515,6 +632,8 @@ class AsyncTask:
         # based on frozen parameters
         if getattr(self, 'is_comfy_upscale', False):
             base_type = 'Comfy Upscale'
+        elif getattr(self, 'is_comfy_pag', False):
+            base_type = 'Comfy PAG'
         elif self.iclight_enable:
             base_type = 'IC-Light'
         elif self.current_tab == 'uov' and self.uov_input_image is not None:
@@ -644,6 +763,7 @@ def worker():
         denoising_strength, final_scheduler_name, goals, initial_latent, steps, switch, positive_cond,
         negative_cond, task, loras, tiled, use_expansion, width, height, base_progress, preparation_steps,
         total_count, show_intermediate_results, persist_image=True):
+        task_start_time = time.perf_counter()
 
         # Introduce Fooocus V2 support to Comfy:
         # combine the styled prompt and
@@ -671,7 +791,13 @@ def worker():
                 height, width = fast_img.shape[:2]
 
                 current_progress = int(base_progress + (100 - preparation_steps) / float(all_steps) * steps)
-                img_paths, grid_metadata = save_and_log(async_task, height, imgs, task, use_expansion, width, loras, persist_image)
+                img_paths, grid_metadata = save_and_log(
+                    async_task, height,
+                    imgs, task,
+                    use_expansion, width,
+                    loras, persist_image,
+                    elapsed_time=(time.perf_counter() - task_start_time)
+                    )
                 yield_result(async_task, img_paths, current_progress, async_task.black_out_nsfw, False,
                     do_not_show_finished_images=not show_intermediate_results)
                 return imgs, img_paths, current_progress
@@ -679,6 +805,15 @@ def worker():
 
             is_canvas_upscale = getattr(async_task, 'is_comfy_upscale', False)
             is_auto_upscale = getattr(async_task, 'is_comfy_auto_upscale', False) and not getattr(async_task, 'comfy_fast_upscale', False)
+            is_canvas_pag = getattr(async_task, 'is_comfy_pag', False)
+            is_auto_pag = getattr(async_task, 'is_auto_pag', False)
+
+            if is_canvas_upscale:
+                task_denoise = async_task.comfy_upscale_denoise
+            elif is_canvas_pag:
+                task_denoise = async_task.pag_denoise
+            else:
+                task_denoise = denoising_strength
 
             # Standard parameters
             # for all generations
@@ -692,11 +827,12 @@ def worker():
                 scheduler=final_scheduler_name,
                 cfg_scale=async_task.cfg_scale,
                 steps=steps,
-                denoise=async_task.comfy_upscale_denoise if is_canvas_upscale else denoising_strength,
+                denoise=task_denoise,
                 workflow_name=async_task.task_method,
                 seed=task['task_seed'],
                 vae_name=getattr(async_task, 'vae_name', None),
-                vae_sharpness=getattr(async_task, 'vae_sharpness', 0.0)
+                vae_sharpness=getattr(async_task, 'vae_sharpness', 0.0),
+                luminance=getattr(async_task, 'luminance', 0.0)
             )
             # Only append upscale parameters if a
             # diffusion upscale is occurring
@@ -708,14 +844,29 @@ def worker():
                     'is_auto_upscale': is_auto_upscale
                 })
 
+            if is_canvas_pag or is_auto_pag:
+                if is_canvas_pag or is_canvas_upscale:
+                    effective_pag_denoise = getattr(async_task, 'pag_denoise', 0.60)
+                else:
+                    effective_pag_denoise = 1.0
+                default_params.update({
+                    'pag_scale': getattr(async_task, 'pag_strength', 3.0),
+                    'pag_denoise': effective_pag_denoise,
+                    'is_comfy_pag': is_canvas_pag,
+                    'is_auto_pag': is_auto_pag
+                })
+
             default_params.update(async_task.params_backend)
-            # Route input image: check comfy_upscale_image first, then layer_input_image (IC-Light)
+            # Route input image: check comfy_upscale_image, then pag_image, then layer_input_image (IC-Light)
             if getattr(async_task, 'is_comfy_upscale', False) and async_task.comfy_upscale_image is not None:
                 input_images = [HWC3(async_task.comfy_upscale_image)]
+            elif getattr(async_task, 'is_comfy_pag', False) and async_task.pag_image is not None:
+                input_images = [HWC3(async_task.pag_image)]
             elif async_task.layer_input_image is not None:
                 input_images = [HWC3(async_task.layer_input_image)]
             else:
                 input_images = None
+
             try:
                 options = async_task.params_backend.get('ui_options', {})
                 comfy_task = get_comfy_task(async_task.task_name, async_task.task_method,
@@ -729,6 +880,7 @@ def worker():
 
                 # Apply Fast Auto-Upscale to generated images
                 if getattr(async_task, 'is_comfy_auto_upscale', False) and getattr(async_task, 'comfy_fast_upscale', False):
+                    current_progress = int(base_progress + (100 - preparation_steps) / float(all_steps) * steps)
                     progressbar(async_task, current_progress, 'Applying Fast Auto-Upscale...')
                     imgs = [execute_fast_upscale(x, async_task.comfy_upscale_factor) for x in imgs]
 
@@ -783,7 +935,8 @@ def worker():
                 cfg_scale=async_task.cfg_scale,
                 refiner_swap_method=async_task.refiner_swap_method,
                 disable_preview=async_task.disable_preview,
-                vae_sharpness=async_task.vae_sharpness
+                vae_sharpness=async_task.vae_sharpness,
+                luminance=async_task.luminance
             )
             # Thread-safe metadata sync:
             # Read directly from the loaded model in VRAM
@@ -800,7 +953,13 @@ def worker():
             imgs = default_censor(imgs)
         progressbar(async_task, current_progress, interpret(f'Saving image {current_task_id + 1}/{total_count} to system...', '', True))
 
-        img_paths, grid_metadata = save_and_log(async_task, height, imgs, task, use_expansion, width, loras, persist_image)
+        img_paths, grid_metadata = save_and_log(
+            async_task, height,
+            imgs, task,
+            use_expansion, width,
+            loras, persist_image,
+            elapsed_time=(time.perf_counter() - task_start_time)
+            )
         yield_result(async_task, img_paths, current_progress, async_task.black_out_nsfw, False,
             do_not_show_finished_images=not show_intermediate_results)
         return imgs, img_paths, current_progress
@@ -896,6 +1055,26 @@ def worker():
                 grid_task_data = getattr(async_task, 'task', {})
                 interpret('[Worker] Warning: Using live task data for grid (snapshot missing)')
 
+            if grid_meta:
+                valid_times = [
+                    t for t in getattr(async_task, 'image_times', [])
+                    if isinstance(t, (int, float)) and t >= 0
+                ]
+                if valid_times:
+                    avg_speed = sum(valid_times) / len(valid_times)
+                    grid_speed_str = f'{avg_speed:.2f} seconds/image'
+                else:
+                    grid_speed_str = ''
+
+                common.last_speed = grid_speed_str
+                grid_meta = [item for item in grid_meta if item[1] != 'speed']
+                updated_grid_meta = []
+                for item in grid_meta:
+                    updated_grid_meta.append(item)
+                    if item[1] == 'image_type':
+                        updated_grid_meta.append(('Speed', 'speed', grid_speed_str))
+                grid_meta = updated_grid_meta
+
             # 2. Use the logger
             grid_path_str = log(
                 grid,
@@ -926,7 +1105,7 @@ def worker():
         return
 
 
-    def save_and_log(async_task, height, imgs, task, use_expansion, width, loras, persist_image=True) -> list:
+    def save_and_log(async_task, height, imgs, task, use_expansion, width, loras, persist_image=True, elapsed_time=None) -> list:
         global _image_type
         img_paths = []
 
@@ -941,6 +1120,16 @@ def worker():
         clean_positive = build_clean_positive_parts(task, use_expansion)
         log_task = task.copy()
         log_task['positive'] = clean_positive
+
+        if elapsed_time is not None:
+            per_image_time = elapsed_time / max(len(imgs), 1)
+            if hasattr(async_task, 'image_times'):
+                async_task.image_times.append(per_image_time)
+            speed_str = f'{per_image_time:.2f} seconds/image'
+            common.last_speed = speed_str
+        else:
+            speed_str = ''
+            common.last_speed = ''
 
         for x in imgs:
             d = [('Prompt', 'prompt', task['log_positive_prompt']),
@@ -1008,6 +1197,7 @@ def worker():
             d.append(('Scheduler', 'scheduler', async_task.scheduler_name))
             d.append(('VAE', 'vae', async_task.vae_name))
             d.append(('VAE Sharpness', 'vae_sharpness', async_task.vae_sharpness))
+            d.append(('Luminance', 'luminance', async_task.luminance))
 
             d.append(('CLIP Skip', 'clip_skip', async_task.clip_skip))
 
@@ -1045,6 +1235,8 @@ def worker():
             # Inject the built Image Type directly
             # into this individual image's metadata list (d)
             d.append(('Image Type', 'image_type', individual_image_type))
+
+            d.append(('Speed', 'speed', speed_str))
 
             fooocusplus_ver, hotfix, hotfix_title = version.get_fooocusplus_ver()
             d.append(('Version', 'version', f'{fooocusplus_ver}.{hotfix_title}'))
@@ -1843,6 +2035,7 @@ def worker():
     def handler(async_task: AsyncTask):
         preparation_start_time = time.perf_counter()
         async_task.processing = True
+        common.last_speed = ''
 
         # Only run this check if the user is actively
         # using Auto-Masking (text-based masking)
@@ -2156,6 +2349,7 @@ def worker():
         interpret('[Worker] Sampling Sharpness =', async_task.sharpness)
         interpret('[Worker] VAE =', async_task.vae_name)
         interpret('[Worker] VAE Sharpness =', async_task.vae_sharpness)
+        interpret('[Worker] Luminance =', async_task.luminance)
         interpret('[Worker] CLIP Skip =', async_task.clip_skip)
         interpret('[Worker] ControlNet Softness =', async_task.controlnet_softness)
         interpret(f'[Worker] ADM Scale =', f'{async_task.adm_scaler_positive}:{async_task.adm_scaler_negative}:{async_task.adm_scaler_end}')
@@ -2319,8 +2513,14 @@ def worker():
 
         if async_task.task_class == 'Fooocus':
             async_task.yields.append(['preview', (current_progress, 'Moving model to GPU...', None)])
+        elif getattr(async_task, 'is_comfy_upscale', False) and getattr(async_task, 'is_auto_pag', False):
+            async_task.yields.append(['preview', (current_progress, interpret('Processing Comfy PAG + Upscale Task...', '', True), None)])
+        elif getattr(async_task, 'is_comfy_pag', False) and getattr(async_task, 'is_comfy_auto_upscale', False):
+            async_task.yields.append(['preview', (current_progress, interpret('Processing Comfy PAG + Auto-Upscale Task...', '', True), None)])
         elif getattr(async_task, 'is_comfy_upscale', False):
             async_task.yields.append(['preview', (current_progress, interpret('Processing Comfy Upscale Task...', '', True), None)])
+        elif getattr(async_task, 'is_comfy_pag', False):
+            async_task.yields.append(['preview', (current_progress, interpret('Processing Comfy PAG Task...', '', True), None)])
         else:
             async_task.yields.append(['preview', (current_progress, f'Process {async_task.task_class} Task...', None)])
 
@@ -2337,12 +2537,18 @@ def worker():
                 int(current_progress + async_task.callback_steps),
                 interpret(f'Sampling step {step + 1}/{total_steps}, image {current_task_id + 1}/{total_count}...','',True), y)])
 
-        def callback_comfytask(step, total_steps, y):
+        def callback_comfytask(step, total_steps, y, node_class=None):
             if step == 1:
                 async_task.callback_steps = 1
             async_task.callback_steps += (100 - preparation_steps) / float(all_steps)
 
-            if getattr(async_task, 'is_comfy_upscale', False):
+            is_pag_active = getattr(async_task, 'is_comfy_pag', False) or getattr(async_task, 'is_auto_pag', False)
+
+            if node_class == 'UltimateSDUpscale':
+                step_msg = interpret(f'Upscaling step {step}/{total_steps}, image {current_task_id + 1}/{total_count}...', '', True)
+            elif node_class in ['KSampler', 'TiledKSampler', 'SamplerCustomAdvanced'] and is_pag_active:
+                step_msg = interpret(f'PAG sampling step {step}/{total_steps}, image {current_task_id + 1}/{total_count}...', '', True)
+            elif node_class is None and getattr(async_task, 'is_comfy_upscale', False):
                 step_msg = interpret(f'Upscaling step {step}/{total_steps}, image {current_task_id + 1}/{total_count}...', '', True)
             else:
                 step_msg = interpret(f'Sampling step {step + 1}/{total_steps}, image {current_task_id + 1}/{total_count}...', '', True)
@@ -2350,6 +2556,7 @@ def worker():
             async_task.yields.append(['preview', (
                 int(current_progress + async_task.callback_steps),
                 step_msg, y)])
+
 
         def callback_hydittask(pipe, step, time_steps, callback_kwargs):
             from enhanced.latent_preview import get_previewer
@@ -2389,8 +2596,14 @@ def worker():
 
         for current_task_id, task in enumerate(tasks):
             print()
-            if getattr(async_task, 'is_comfy_upscale', False):
+            if getattr(async_task, 'is_comfy_upscale', False) and getattr(async_task, 'is_auto_pag', False):
+                status_text = f'Comfy PAG + Upscale {current_task_id + 1}/{async_task.image_quantity}...'
+            elif getattr(async_task, 'is_comfy_pag', False) and getattr(async_task, 'is_comfy_auto_upscale', False):
+                status_text = f'Comfy PAG + Auto-Upscale {current_task_id + 1}/{async_task.image_quantity}...'
+            elif getattr(async_task, 'is_comfy_upscale', False):
                 status_text = f'Comfy Upscale {current_task_id + 1}/{async_task.image_quantity}...'
+            elif getattr(async_task, 'is_comfy_pag', False):
+                status_text = f'Comfy PAG {current_task_id + 1}/{async_task.image_quantity}...'
             else:
                 status_text = f'Preparing {async_task.task_class} task {current_task_id + 1}/{async_task.image_quantity}...'
 
@@ -2424,8 +2637,13 @@ def worker():
 
             if async_task.task_class == 'Fooocus':
                 del task['c'], task['uc']  # Save memory
+            if getattr(async_task, 'image_times', None):
+                gen_time = f'{async_task.image_times[-1]:.2f}'
+            else:
+                gen_time = ''
+            interpret('Generation time in seconds:', gen_time)
             execution_time = time.perf_counter() - execution_start_time
-            interpret('Generating and saving time in seconds:', f'{execution_time:.2f}')
+            interpret('Generation and saving time in seconds:', f'{execution_time:.2f}')
             model_management.print_memory_info()
 
 

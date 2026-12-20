@@ -476,6 +476,10 @@ def save_preset(*args):
         vae_sharpness = float(args.pop())
     except (ValueError, TypeError):
         vae_sharpness = common.vae_sharpness
+    try:
+        luminance = float(args.pop())
+    except (ValueError, TypeError):
+        luminance = common.luminance
     seed_random = args.pop()
     image_seed = args.pop()
     inpaint_engine = args.pop()
@@ -533,6 +537,7 @@ def save_preset(*args):
         preset["vae_downloads"] = {}
         preset["default_vae"] = vae_name
         preset["default_vae_sharpness"] = vae_sharpness
+        preset[default_luminance] = luminance
         preset["default_inpaint_engine"] = {} # "inpaint_engine" causes junk to be added
 
         path_presets = Path('presets')

@@ -46,6 +46,7 @@
     "default_scheduler": "normal",
     "default_vae": "UltraFlux.safetensors",
     "default_vae_sharpness": 0.0,
+    "default_luminance": 0.0,
     "default_performance": "",
     "default_styles": [
         "Fooocus V2",

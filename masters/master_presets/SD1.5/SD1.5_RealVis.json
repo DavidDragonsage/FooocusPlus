@@ -1,6 +1,6 @@
 {
     "default_engine": {
-        "backend_engine": "Comfy",
+        "backend_engine": "SD1",
         "disvisible": ["backend_selection", "performance_selection", "refiner_model", "sharpness"],
 		"disinteractive": ["enhance_checkbox"],
         "backend_params": {
@@ -43,6 +43,7 @@
     "default_scheduler": "karras",
     "default_vae": "Default (model)",
     "default_vae_sharpness": 0.0,
+    "default_luminance": 0.0,
     "default_clip_skip": 1,
     "default_performance": "Speed",
     "default_prompt_negative": "",

@@ -67,6 +67,8 @@ def get_images(ws, prompt, callback=None):
     last_node = None
     preview_image = []
     last_step = None
+    last_total_steps = None
+    last_node_class = None
     current_step = None
     current_total_steps = None
     while True:
@@ -92,15 +94,21 @@ def get_images(ws, prompt, callback=None):
                 current_total_steps = message['data']['max']
         else:
             if current_type == 'progress':
-                if prompt[current_node]['class_type'] in ['KSampler', 'SamplerCustomAdvanced', 'TiledKSampler', 'UltimateSDUpscale'] and callback is not None:
-                    if current_step == last_step:
+                node_class = prompt[current_node]['class_type']
+                if node_class in ['KSampler', 'SamplerCustomAdvanced', 'TiledKSampler', 'UltimateSDUpscale'] and callback is not None:
+                    if current_step == last_step and node_class == last_node_class:
                         preview_image.append(out[8:])
                     else:
                         if last_step is not None:
-                            callback(last_step, current_total_steps, Image.open(BytesIO(preview_image[0])))
+                            try:
+                                callback(last_step, last_total_steps, Image.open(BytesIO(preview_image[0])), last_node_class)
+                            except TypeError:
+                                callback(last_step, last_total_steps, Image.open(BytesIO(preview_image[0])))
                         preview_image = []
                         preview_image.append(out[8:])
                         last_step = current_step
+                        last_total_steps = current_total_steps
+                        last_node_class = node_class
                 if prompt[current_node]['class_type'] == 'SaveImageWebsocket':
                     images_output = output_images.get(prompt[current_node]['_meta']['title'], [])
                     images_output.append(out[8:])
@@ -365,6 +373,136 @@ def override_vae_loader(workflow: dict, params=None) -> None:
     return
 
 
+def inject_pag(workflow: dict, params, images_map: dict = None, is_canvas_pag: bool = False) -> None:
+    """
+    Dynamically splices ComfyUI's PerturbedAttentionGuidance node onto
+    active sampler model links in memory.
+    In Canvas PAG mode, also injects LoadImage and VAEEncode to refine
+    the uploaded image at the configured pag_denoise strength.
+    """
+    p = params.params if hasattr(params, 'params') and isinstance(params.params, dict) else {}
+    pag_scale = float(p.get('pag_scale', 3.0))
+    if is_canvas_pag:
+        pag_denoise = float(p.get('pag_denoise', 0.60))
+    else:
+        pag_denoise = float(p.get('denoise', 1.0))
+
+    highest_id = max([int(k) for k in workflow.keys() if k.isdigit()] + [200])
+    pag_node_map = {}
+
+    def get_or_create_pag_model(model_link):
+        nonlocal highest_id
+        if not (isinstance(model_link, list) and len(model_link) == 2):
+            return model_link
+        key = (str(model_link[0]), model_link[1])
+        if key not in pag_node_map:
+            highest_id += 1
+            pag_id = str(highest_id)
+            workflow[pag_id] = {
+                'inputs': {
+                    'model': model_link,
+                    'scale': pag_scale
+                },
+                'class_type': 'PerturbedAttentionGuidance',
+                '_meta': {'title': 'Perturbed-Attention Guidance'}
+            }
+            pag_node_map[key] = [pag_id, 0]
+        return pag_node_map[key]
+
+    pag_patched = False
+    primary_sampler_id = None
+    target_sampler_types = ['KSampler', 'TiledKSampler', 'UltimateSDUpscale']
+
+    for node_id, node in list(workflow.items()):
+        if not isinstance(node, dict):
+            continue
+        c_type = node.get('class_type')
+        inputs = node.get('inputs', {})
+
+        if c_type in target_sampler_types:
+            if 'model' in inputs:
+                inputs['model'] = get_or_create_pag_model(inputs['model'])
+                pag_patched = True
+                if primary_sampler_id is None and c_type != 'UltimateSDUpscale':
+                    primary_sampler_id = node_id
+
+        elif c_type == 'SamplerCustomAdvanced':
+            guider_ref = inputs.get('guider')
+            if isinstance(guider_ref, list) and len(guider_ref) == 2:
+                guider_node = workflow.get(str(guider_ref[0]), {})
+                g_inputs = guider_node.get('inputs', {})
+                if 'model' in g_inputs:
+                    g_inputs['model'] = get_or_create_pag_model(g_inputs['model'])
+                    pag_patched = True
+                    if primary_sampler_id is None:
+                        primary_sampler_id = node_id
+
+    if pag_patched:
+        interpret('[ComfyClient] Injected', 'Perturbed-Attention Guidance (PAG)')
+        interpret(' with scale:', str(pag_scale))
+        interpret(' and denoise (variation):', str(pag_denoise))
+    else:
+        interpret('[ComfyClient] ⚠️ PAG injection skipped: no compatible sampler model link found.')
+        return
+
+    if is_canvas_pag:
+        vae_link = None
+        for node_id, node in workflow.items():
+            if isinstance(node, dict) and node.get('class_type') in ['VAEDecode', 'VAEDecodeTiled']:
+                vae_link = node.get('inputs', {}).get('vae')
+                break
+
+        # If VAESharpnessPatch was spliced before VAEDecode, unwrap to the raw VAE for VAEEncode
+        if isinstance(vae_link, list) and len(vae_link) == 2:
+            vae_source_node = workflow.get(str(vae_link[0]), {})
+            if vae_source_node.get('class_type') == 'VAESharpnessPatch':
+                vae_link = vae_source_node.get('inputs', {}).get('vae', vae_link)
+
+        if not vae_link or not primary_sampler_id:
+            interpret('[ComfyClient] ⚠️ Canvas PAG image encoding aborted: VAE or sampler not resolved.')
+            return
+
+        uploaded_name = images_map.get('input_image', 'input_image.png') if images_map else 'input_image.png'
+        highest_id += 1
+        load_image_id = str(highest_id)
+        workflow[load_image_id] = {
+            'inputs': {
+                'image': uploaded_name,
+                'upload': 'image'
+            },
+            'class_type': 'LoadImage',
+            '_meta': {'title': 'PAG Input Image'}
+        }
+
+        highest_id += 1
+        vae_encode_id = str(highest_id)
+        workflow[vae_encode_id] = {
+            'inputs': {
+                'pixels': [load_image_id, 0],
+                'vae': vae_link
+            },
+            'class_type': 'VAEEncode',
+            '_meta': {'title': 'PAG VAE Encode'}
+        }
+
+        sampler_node = workflow[primary_sampler_id]
+        sampler_inputs = sampler_node.get('inputs', {})
+        sampler_inputs['latent_image'] = [vae_encode_id, 0]
+
+        if sampler_node.get('class_type') in ['KSampler', 'TiledKSampler']:
+            sampler_inputs['denoise'] = pag_denoise
+        elif sampler_node.get('class_type') == 'SamplerCustomAdvanced':
+            sigmas_ref = sampler_inputs.get('sigmas')
+            if isinstance(sigmas_ref, list) and len(sigmas_ref) == 2:
+                scheduler_node = workflow.get(str(sigmas_ref[0]), {})
+                if 'denoise' in scheduler_node.get('inputs', {}):
+                    scheduler_node['inputs']['denoise'] = pag_denoise
+
+        interpret(f'[ComfyClient] Canvas PAG wired LoadImage -> VAEEncode (Denoise: {pag_denoise})')
+
+    return
+
+
 def inject_ultimate_sd_upscale(workflow: dict, params, images_map: dict = None, is_auto_upscale: bool = False) -> None:
     """
     Dynamically splices the UltimateSDUpscale node and
@@ -625,14 +763,36 @@ def process_flow(flow_name, params, images, callback=None):
         # is selected in the UI dropdown or preset
         override_vae_loader(prompt_str, params)
 
-        # Dynamic Upscale Injection
+        # Dynamic PAG Injection
+        # (Canvas PAG and Auto-PAG)
+        # Runs before UltimateSDUpscale
+        # so both base generation and
+        # diffusion upscale nodes inherit
+        # the PAG-patched model link.
+        is_pag = False
+        is_canvas_pag = False
         is_upscale = False
+        is_auto = False
+        is_auto_pag = False
         if hasattr(params, 'params') and isinstance(params.params, dict):
+            is_canvas_pag = params.params.get('is_comfy_pag', False)
+            is_auto_pag = params.params.get('is_auto_pag', False)
+            is_pag = is_canvas_pag or is_auto_pag
             is_upscale = params.params.get('is_comfy_upscale', False) or params.params.get('is_auto_upscale', False)
-
-        if is_upscale:
             is_auto = params.params.get('is_auto_upscale', False)
-            inject_ultimate_sd_upscale(prompt_str, params, images_map=images_map, is_auto_upscale=is_auto)
+
+        # When Canvas Comfy Upscale runs with Auto-PAG enabled, run a
+        # 2-pass pipeline: Pass 1 refines the uploaded image with PAG
+        # at pag_denoise (0.60), and Pass 2 upscales that result.
+        use_pag_canvas_pass = is_canvas_pag or (is_upscale and not is_auto and is_auto_pag)
+        use_decoded_for_upscale = is_auto or (is_upscale and is_auto_pag)
+
+        if is_pag:
+            inject_pag(prompt_str, params, images_map=images_map, is_canvas_pag=use_pag_canvas_pass)
+
+        # Dynamic Upscale Injection
+        if is_upscale:
+            inject_ultimate_sd_upscale(prompt_str, params, images_map=images_map, is_auto_upscale=use_decoded_for_upscale)
 
         if not utils.echo_off:
             interpret('[ComfyClient] ComfyTask prompt:', prompt_str)
@@ -675,20 +835,18 @@ def process_flow(flow_name, params, images, callback=None):
                 # 5. Pad 1 pixel at the left edge
                 img[:, 0] = img[:, 1]
 
-    # Automatic Midtone Luminance Lift for Krea 2
-    # Brightens dark default Krea 2 output while
+    # Apply Luminance gamma adjustment to all images:
+    # Brightens dark areas while
     # preserving blacks and highlights.
-    # (Excluded for Standard qwen_image_vae and
-    # calibrated Greyscale/Sepia profiles)
-    vae_lower = str(active_vae).lower() if active_vae else ''
-    if (
-        'krea2' in str(flow_name).lower()
-        and 'qwen_image_vae' not in vae_lower
-        and 'greyscale' not in vae_lower
-        and 'sepia' not in vae_lower
-    ):
-        gamma = 1.25 # centre 1.18, range 1.12 to 1.25
-        inv_gamma = 1.0 / gamma
+    luminance = 0.0
+    if params is not None and hasattr(params, 'params') and isinstance(params.params, dict):
+        luminance = float(params.params.get('luminance', getattr(common, 'luminance', 0.0)))
+    else:
+        luminance = float(getattr(common, 'luminance', 0.0))
+
+    if luminance != 0.0:
+        luminance = max(-1.0, min(1.0, luminance))
+        inv_gamma = 3.0 ** (-luminance)
         lut = np.clip(np.round(((np.arange(256) / 255.0) ** inv_gamma) * 255.0), 0, 255).astype(np.uint8)
         imgs = [lut[img] if isinstance(img, np.ndarray) and img.dtype == np.uint8 else img for img in imgs]
 
