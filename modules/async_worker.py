@@ -2202,7 +2202,7 @@ def worker():
                 from modules.ui_support import download_models
                 from modules.preset_support import parse_meta_from_preset
 
-                preset_prepared = parse_meta_from_preset(common.preset_content)
+                preset_prepared = parse_meta_from_preset(common.preset_content, sync_globals=False)
                 default_model = preset_prepared.get('base_model')
                 previous_default_models = preset_prepared.get('previous_default_models', [])
                 checkpoint_downloads = preset_prepared.get('checkpoint_downloads', {})

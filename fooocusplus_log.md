@@ -17,7 +17,7 @@
   * Check Performance also lists this value
 * Removed edm_playground_v2.5 from Comfy Samplers
 * Release Date: December 20th, 2026<br/>
-* Hotfix0
+* Hotfix1: Debugged VAE Sharpness/Luminance interactions
 <br/><br/>
 
 

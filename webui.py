@@ -6599,9 +6599,19 @@ with common.GRADIO_ROOT:
 
     def sync_ui_to_config(
         pos_prompt, neg_prompt, sampler_val, scheduler_val,
-        vae_val, substyle_val, performance_val, cfg_val,
+        vae_val, vae_sharp_val, luminance_val,
+        substyle_val, performance_val, cfg_val,
         steps_val, clip_skip_val, adaptive_cfg_val
     ):
+        """
+        Synchronizes live UI values into config/common
+        immediately before AsyncTask.__init__() runs,
+        preventing Gradio .change() race conditions
+        or stale state from preset/metadata updates.
+        Add any new feature control here if AsyncTask
+        reads it from common/config (especially sliders,
+        textboxes, or values shared with presets/metadata).
+        """
         config.default_prompt = pos_prompt if isinstance(pos_prompt, str) else ''
         config.default_prompt_negative = neg_prompt if isinstance(neg_prompt, str) else ''
         if sampler_val:
@@ -6610,6 +6620,10 @@ with common.GRADIO_ROOT:
             config.default_scheduler = scheduler_val
         if vae_val:
             common.current_vae = vae_val
+        if vae_sharp_val is not None:
+            common.vae_sharpness = float(vae_sharp_val)
+        if luminance_val is not None:
+            common.luminance = float(luminance_val)
         if substyle_val:
             config.v2_substyle = substyle_val
         if performance_val:
@@ -6640,7 +6654,8 @@ with common.GRADIO_ROOT:
         inputs=[
             prompt, negative_prompt,
             sampler_selector, scheduler_selector,
-            vae_name, v2_substyle,
+            vae_name, vae_sharpness,
+            luminance, v2_substyle,
             performance_selection, guidance_scale,
             overwrite_step, clip_skip, adaptive_cfg
         ],

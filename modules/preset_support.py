@@ -63,7 +63,15 @@ def verify_scheduler(arg_scheduler):
     return config.default_scheduler
 
 
-def parse_meta_from_preset(preset_content):
+def parse_meta_from_preset(preset_content, sync_globals=True):
+    """
+    Parses a preset dictionary into a metadata-compatible dict.
+    sync_globals=True: Applies preset defaults to global
+    config/common state (used during startup and UI preset switches).
+    sync_globals=False: Read-only parse that leaves active
+    config/common settings untouched (used by background tasks
+    such as the lazy preset downloader in async_worker.py).
+    """
     preset_prepared = {}
     if not preset_content:
         print()
@@ -94,18 +102,19 @@ def parse_meta_from_preset(preset_content):
             config.default_image_quantity)
 
         if settings_key == "default_engine":
-            try:
-            # use Comfy based engine
-                common.default_engine = items.get(settings_key)
-            except:
-            # use Fooocus engine
-                common.default_engine = {}
-            if common.default_engine:
-                # must be cleared to allow for Flux ops:
-                config.backend_engine = ''
-            else:
-                # restore Fooocus operation:
-                config.backend_engine = config.default_engine.get("backend_engine", "Fooocus")
+            if sync_globals:
+                try:
+                # use Comfy based engine
+                    common.default_engine = items.get(settings_key)
+                except:
+                # use Fooocus engine
+                    common.default_engine = {}
+                if common.default_engine:
+                    # must be cleared to allow for Flux ops:
+                    config.backend_engine = ''
+                else:
+                    # restore Fooocus operation:
+                    config.backend_engine = config.default_engine.get("backend_engine", "Fooocus")
 
         if settings_key == "default_loras" and not common.metadata_loading:
             loras = getattr(config, settings_key)
@@ -137,32 +146,41 @@ def parse_meta_from_preset(preset_content):
                 val = max(-1.0, min(1.0, val))
             except (ValueError, TypeError):
                 val = 0.0
-            common.vae_sharpness = val
+            if sync_globals:
+                common.vae_sharpness = val
             preset_prepared[meta_key] = val
 
         elif settings_key == 'default_luminance':
             val = items.get(settings_key, 0.0)
             try:
-                common.luminance = float(val)
+                lum_val = float(val)
             except (ValueError, TypeError):
-                common.luminance = 0.0
-            preset_prepared[meta_key] = common.luminance
+                lum_val = 0.0
+            if sync_globals:
+                common.luminance = lum_val
+            preset_prepared[meta_key] = lum_val
 
         elif settings_key == "default_prompt":
-            if items[settings_key]:
-                config.default_prompt = items[settings_key]
-                interpret('[Preset Support] Positive prompt set by preset or metadata')
+            if sync_globals:
+                if items[settings_key]:
+                    config.default_prompt = items[settings_key]
+                    interpret('[Preset Support] Positive prompt set by preset or metadata')
+                else:
+                    items[settings_key] = config.default_prompt
+                preset_prepared[meta_key] = config.default_prompt
             else:
-                items[settings_key] = config.default_prompt
-            preset_prepared[meta_key] = config.default_prompt
+                preset_prepared[meta_key] = items[settings_key] if items[settings_key] else config.default_prompt
 
         elif settings_key == "default_prompt_negative":
-            if items[settings_key]:
-                config.default_prompt_negative = items[settings_key]
-                interpret(f'[Preset Support] Negative prompt set by preset or metadata')
+            if sync_globals:
+                if items[settings_key]:
+                    config.default_prompt_negative = items[settings_key]
+                    interpret(f'[Preset Support] Negative prompt set by preset or metadata')
+                else:
+                    items[settings_key] = config.default_prompt_negative
+                preset_prepared[meta_key] = config.default_prompt_negative
             else:
-                items[settings_key] = config.default_prompt_negative
-            preset_prepared[meta_key] = config.default_prompt_negative
+                preset_prepared[meta_key] = items[settings_key] if items[settings_key] else config.default_prompt_negative
 
         # do not do this during startup,
         # when called by init_config_preset()
@@ -187,19 +205,22 @@ def parse_meta_from_preset(preset_content):
         elif settings_key == "default_refiner_switch":
             try:
                 val = float(items[settings_key])
-                config.default_refiner_switch = val
+                if sync_globals:
+                    config.default_refiner_switch = val
                 preset_prepared[meta_key] = val
             except (KeyError, ValueError, TypeError):
                 pass
 
         elif settings_key == "default_sampler" and not common.metadata_loading:
             val = items.get(settings_key, getattr(config, settings_key))
-            verify_sampler(val)
+            if sync_globals:
+                verify_sampler(val)
             preset_prepared[meta_key] = val
 
         elif settings_key == "default_scheduler" and not common.metadata_loading:
             val = items.get(settings_key, getattr(config, settings_key))
-            verify_scheduler(val)
+            if sync_globals:
+                verify_scheduler(val)
             preset_prepared[meta_key] = val
 
         elif settings_key not in items and settings_key in config.allow_missing_preset_key:
